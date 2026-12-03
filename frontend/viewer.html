@@ -35,6 +35,10 @@
     canvas { display: block; user-select: none; border-radius: 2px; }
     .textLayer { position: absolute; left: 0; top: 0; right: 0; bottom: 0; overflow: hidden; line-height: 1.0; -webkit-user-select: text; user-select: text; }
     .textLayer ::selection { background: rgba(0, 0, 255, 0.3); }
+    /* selection.ts paints each selected line as one band; the browser's own colour would overlap per word */
+    .zc-drawn-selection .textLayer ::selection { background: transparent; }
+    .zc-selection { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: multiply; }
+    .zc-selection > div { position: absolute; background: rgb(0 110 255 / 0.3); border-radius: 1px; }
     .textLayer span { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
     
     .anno-layer { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 5; mix-blend-mode: multiply; }
@@ -173,5 +177,6 @@
   <script type="module" src="js/viewer/notesBridge.js"></script>
   <script type="module" src="js/viewer/links.js"></script>
   <script type="module" src="js/viewer/annotations.js"></script>
+  <script type="module" src="js/viewer/selection.js"></script>
 </body>
 </html>
