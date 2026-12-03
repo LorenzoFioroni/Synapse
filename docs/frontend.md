@@ -108,7 +108,7 @@ When a library is updated, change its version in the `tools/*/package.json` and 
 | Page | Loads | Notes |
 |---|---|---|
 | `index.html` | the CSS files, `vendor/md/katex/katex.min.css`, then `js/main.js` as a module | The blocking local `js/themeHint.js` applies the cached theme (`zc.themeHint` in `localStorage`) before first paint. |
-| `viewer.html` | `css/tokens.css`, `vendor/pdfjs/pdf_viewer.css`, then the modules `js/viewer/pdfjs.js` (loads pdf.js, an ES module), `viewer.js`, `notesBridge.js`, `links.js`, `annotations.js`; also `css/menu.css`, `css/ai.css`, `css/pdf-search.css`, `css/viewer-toolbar.css` and KaTeX's CSS for the Ask AI panel | The PDF viewer, one tab per PDF: a frame in one of the app's tabs (`tabs/tabs.ts`), or a browser tab of its own (Settings → PDF Viewer). Page/annotation styles and toolbar markup are inline; the toolbar's own styles live in `viewer-toolbar.css`. |
+| `viewer.html` | `css/tokens.css`, `vendor/pdfjs/pdf_viewer.css`, then the modules `js/viewer/pdfjs.js` (loads pdf.js, an ES module), `viewer.js`, `notesBridge.js`, `links.js`, `annotations.js`, `selection.js`; also `css/menu.css`, `css/ai.css`, `css/pdf-search.css`, `css/viewer-toolbar.css` and KaTeX's CSS for the Ask AI panel | The PDF viewer, one tab per PDF: a frame in one of the app's tabs (`tabs/tabs.ts`), or a browser tab of its own (Settings → PDF Viewer). Page/annotation styles and toolbar markup are inline; the toolbar's own styles live in `viewer-toolbar.css`. |
 | `pair.html` | `js/access/pair.js` | Pairing from the QR link. The standalone module is built from `src/access/pair.ts`; its exact path is public before pairing. Styles stay inline. |
 | `signin.html` | `js/access/signin.js` | Sent by the guard with status 401 instead of a protected page: pairing help and passkey sign-in. Its standalone module, built from `src/access/signin.ts`, is public before sign-in; it imports no protected modules. |
 
@@ -440,7 +440,9 @@ figures (no DOM, unit-tested). See [notes](notes.md#galleries).
 **`viewer/`: the PDF viewer.** `viewer.ts` lays out the pages, draws those near the viewport and
 zooms. `links.ts` makes links clickable with hover previews and Back/Forward, using the pure
 helpers in `linkNav.ts`. `notesBridge.ts` is Quote to note and Snapshot to note, and finds a
-quote on the page with `locate.ts`. `annotations.ts` adds a layer per page, loads the records (of the attachment, or with `?npdf=` of a PDF kept in the notes folders: `ownerBase` in `model.ts`) and
+quote on the page with `locate.ts`. `selection.ts` paints the text selection itself, one even
+band per line (the browser's own colour overlaps and gaps word by word over pdf.js's text spans),
+and adds pdf.js's `endOfContent` block to each text layer. `annotations.ts` adds a layer per page, loads the records (of the attachment, or with `?npdf=` of a PDF kept in the notes folders: `ownerBase` in `model.ts`) and
 picks up changes made elsewhere; `annotations/model.ts` holds the records, draws them, saves each
 change and keeps undo and redo; `annotations/input.ts` is the drawing tools (boxes, ink, text
 boxes, the eraser) and the controls of a selected annotation (its colours, Delete);
