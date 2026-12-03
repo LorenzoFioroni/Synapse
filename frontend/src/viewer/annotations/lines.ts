@@ -56,6 +56,68 @@ export function mergeLines(boxes: Box[]): Box[] {
   return lines.map(({ left, right, top, bottom }) => ({ left, top, right, bottom }));
 }
 
+/** Lines of a selection with the parts of display maths joined to their equation.
+    Limits of a sum, scripts, the bar of a root and big delimiters sit above or below an
+    equation's main row and come out of mergeLines as lines of their own. A part is less than half
+    as wide as the row it belongs to, lies within it sideways (give or take half a height) and
+    either overlaps it or is smaller type less than half a height away: a paragraph's lines (same
+    size, apart) never join. Each row and its parts become one block, and a block is then joined
+    by what is level with it and less than two heights away (the rest of a row broken at a big
+    sum sign) or by a small part that overlaps it. Plain text is never joined sideways, so two
+    columns stay apart. */
+export function joinDisplayMath(lines: Box[]): Box[] {
+  const n = lines.length;
+  const up = lines.map((_, i) => i);
+  const find = (i: number): number => (up[i] === i ? i : (up[i] = find(up[i])));
+  const width = (b: Box) => b.right - b.left;
+  const height = (b: Box) => b.bottom - b.top;
+  for (let i = 0; i < n; i++) {
+    const a = lines[i];
+    for (let j = 0; j < n; j++) {
+      const p = lines[j];
+      const h = height(p);
+      if (i === j || width(a) >= width(p) / 2) continue;
+      if (a.left < p.left - h / 2 || a.right > p.right + h / 2) continue;
+      const gap = Math.max(a.top - p.bottom, p.top - a.bottom);
+      if (gap < 0 || (height(a) < 0.85 * h && gap < h / 2)) { up[find(i)] = find(j); break; }
+    }
+  }
+  const groups = new Map<number, { box: Box; size: number }>();
+  for (let i = 0; i < n; i++) {
+    const b = lines[i], g = groups.get(find(i));
+    if (!g) { groups.set(find(i), { box: { ...b }, size: 1 }); continue; }
+    g.size++;
+    g.box = { left: Math.min(g.box.left, b.left), top: Math.min(g.box.top, b.top),
+      right: Math.max(g.box.right, b.right), bottom: Math.max(g.box.bottom, b.bottom) };
+  }
+  const blocks = [...groups.values()];
+  for (let joined = true; joined;) {
+    joined = false;
+    for (const a of blocks) {
+      if (a.size < 2) continue;
+      const k = blocks.findIndex((b) => {
+        if (b === a) return false;
+        const level = Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top);
+        const apart = Math.max(b.box.left - a.box.right, a.box.left - b.box.right);
+        const h = Math.min(height(a.box), height(b.box));
+        if (level >= h / 2 && apart < 2 * h) return true;
+        // a part that only fits the whole block (the top of a big sum sign over a row split at it)
+        return level > 0 && width(b.box) < width(a.box) / 2
+          && b.box.left >= a.box.left - h / 2 && b.box.right <= a.box.right + h / 2;
+      });
+      if (k < 0) continue;
+      const b = blocks[k];
+      a.box = { left: Math.min(a.box.left, b.box.left), top: Math.min(a.box.top, b.box.top),
+        right: Math.max(a.box.right, b.box.right), bottom: Math.max(a.box.bottom, b.box.bottom) };
+      a.size += b.size;
+      blocks.splice(k, 1);
+      joined = true;
+      break;
+    }
+  }
+  return blocks.map((g) => g.box);
+}
+
 const WORD = /[\p{L}\p{N}\p{M}_'’]/u;
 const SPACE = /\s/;
 

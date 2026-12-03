@@ -37,8 +37,9 @@
     .textLayer ::selection { background: rgba(0, 0, 255, 0.3); }
     /* selection.ts paints each selected line as one band; the browser's own colour would overlap per word */
     .zc-drawn-selection .textLayer ::selection { background: transparent; }
-    .zc-selection { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: multiply; }
-    .zc-selection > div { position: absolute; background: rgb(0 110 255 / 0.3); border-radius: 1px; }
+    /* opaque bands in a translucent layer: where two bands overlap the colour stays the same */
+    .zc-selection { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: multiply; opacity: 0.3; }
+    .zc-selection > div { position: absolute; background: rgb(0 110 255); border-radius: 1px; }
     .textLayer span { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
     
     .anno-layer { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 5; mix-blend-mode: multiply; }
