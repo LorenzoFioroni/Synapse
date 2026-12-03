@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { joinDisplayMath, mergeLines, wordEnd, wordStart } from '../../frontend/js/viewer/annotations/lines.js';
+import { mergeLines, wordEnd, wordStart } from '../../frontend/js/viewer/annotations/lines.js';
 
 const box = (left, top, right, bottom) => ({ left, top, right, bottom });
 
@@ -25,21 +25,6 @@ test('lines stay apart, and so do two columns at the same height', () => {
 test('a line that starts with a subscript still joins the words after it', () => {
   const merged = mergeLines([box(10, 104, 14, 112), box(15, 100, 200, 110)]);
   assert.deepEqual(merged, [box(10, 100, 200, 110)]);
-});
-
-test('display maths: limits and a fraction join their equation, paragraph lines stay apart', () => {
-  const joined = joinDisplayMath([
-    box(10, 100, 300, 110),   // paragraph line
-    box(10, 112, 150, 122),   // its short last line, from the margin
-    box(60, 140, 260, 150),   // the equation's main row
-    box(100, 131, 110, 138),  // the sum's upper limit
-    box(95, 151, 118, 158),   // its lower limit
-    box(200, 133, 206, 140),  // a numerator
-    box(280, 160, 300, 170),  // the equation number, on a line of its own
-  ]);
-  assert.deepEqual(joined, [
-    box(10, 100, 300, 110), box(10, 112, 150, 122), box(60, 131, 260, 158), box(280, 160, 300, 170),
-  ]);
 });
 
 test('word bounds: a selection inside words grows to whole words', () => {

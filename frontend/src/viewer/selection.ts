@@ -3,12 +3,11 @@
 // words under it. The browser paints the selection of every span separately: neighbouring spans
 // overlap (darker stripes where the translucent colour is painted twice), leave gaps between
 // words, and differ in height, so a selected line looks ragged. Here the native colour is hidden
-// and each selected line is painted as one even band (mergeLines, as for highlights); a display
-// equation is painted as one block (joinDisplayMath).
+// and each selected line is painted as one even band (mergeLines, as for highlights).
 // Also the pdf.js "endOfContent" trick: while dragging over the blank parts of a page, the pointer
 // lands on an unselectable block instead of the layer itself, so the selection does not jump to
 // the start or end of the page.
-import { type Box, joinDisplayMath, mergeLines } from './annotations/lines.js';
+import { type Box, mergeLines } from './annotations/lines.js';
 
 const LAYER = 'zc-selection';
 
@@ -62,7 +61,7 @@ function draw(): void {
     layer.className = LAYER;
     // in percent of the page, so zooming (and a pinch's CSS scaling) keeps the bands in place
     const pc = (v: number, of: number) => `${(v / of) * 100}%`;
-    for (const b of joinDisplayMath(mergeLines(boxes))) {
+    for (const b of mergeLines(boxes)) {
       const band = document.createElement('div');
       Object.assign(band.style, {
         left: pc(b.left - wr.left, wr.width), top: pc(b.top - wr.top, wr.height),

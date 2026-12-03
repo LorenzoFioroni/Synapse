@@ -441,8 +441,7 @@ figures (no DOM, unit-tested). See [notes](notes.md#galleries).
 zooms. `links.ts` makes links clickable with hover previews and Back/Forward, using the pure
 helpers in `linkNav.ts`. `notesBridge.ts` is Quote to note and Snapshot to note, and finds a
 quote on the page with `locate.ts`. `selection.ts` paints the text selection itself, one even
-band per line and each display equation as one block (`joinDisplayMath` in `annotations/lines.ts`;
-the browser's own colour overlaps and gaps word by word over pdf.js's text spans),
+band per line (the browser's own colour overlaps and gaps word by word over pdf.js's text spans),
 and adds pdf.js's `endOfContent` block to each text layer. `annotations.ts` adds a layer per page, loads the records (of the attachment, or with `?npdf=` of a PDF kept in the notes folders: `ownerBase` in `model.ts`) and
 picks up changes made elsewhere; `annotations/model.ts` holds the records, draws them, saves each
 change and keeps undo and redo; `annotations/input.ts` is the drawing tools (boxes, ink, text
