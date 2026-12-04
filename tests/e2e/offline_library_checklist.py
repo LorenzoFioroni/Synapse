@@ -116,9 +116,10 @@ class Tunnel(http.server.BaseHTTPRequestHandler):
         self.send_response(r.status_code)
         stream = "text/event-stream" in r.headers.get("Content-Type", "")
         for k, v in r.headers.items():
-            if k.lower() in HOP or (stream and k.lower() == "content-length") or "\r" in k + v or "\n" in k + v:
-                continue  # a header that could split the answer is not passed on
-            self.send_header(k, v)
+            if k.lower() in HOP or (stream and k.lower() == "content-length"):
+                continue
+            # no line break can reach the answer's headers (it would split them)
+            self.send_header(k.replace("\r", "").replace("\n", ""), v.replace("\r", "").replace("\n", ""))
         if stream:
             self.send_header("Connection", "close")
         self.end_headers()
