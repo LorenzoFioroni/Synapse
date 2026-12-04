@@ -196,7 +196,10 @@ async def main():
         )
 
         await ctx.set_offline(False)
-        renamed = await until(lambda: note("Renamed.md"))
+        # the rename goes in first, the edit right after it
+        renamed = await until(
+            lambda: (lambda r: r if r and "after the rename" in r["text"] else None)(note("Renamed.md"))
+        )
         check(
             "the rename goes in, with the edit made after it",
             renamed and "after the rename" in renamed["text"] and note("alpha.md") is None,

@@ -160,7 +160,10 @@ Discard) or waiting for a choice (Open), changes of place, changes to papers and
 Synapse counts as unreachable when the browser is offline, a request gets no answer within 6 s
 (it is cancelled then), or a proxy in front of Synapse answers for it: 502, 503, 504 and 520–530,
 which Cloudflare Tunnel answers while Synapse is stopped or too slow (`unreachableStatus` in
-`offline.ts`, `proxyDown` in `sw.js`). Then pages and data come from the saved copy. A change that
+`offline.ts`, `proxyDown` in `sw.js`). Then pages and data come from the saved copy. A call of
+the page that does not pass through the worker (a note saved, changes sent later) and gets no
+answer marks Synapse unreachable too (`markUnreachable`), so the page asks again every 15 s and
+sends what waits as soon as it answers. A change that
 gets one of these answers, or 408/429/5xx, waits; only a definite refusal is set aside.
 
 A **401** means this device was signed out of Synapse (Settings → Devices) or its sign-in ran out.

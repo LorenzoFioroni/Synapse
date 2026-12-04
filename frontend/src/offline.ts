@@ -21,16 +21,32 @@ export function unreachableStatus(s: number | null | undefined): boolean {
   return s === 0 || s === 502 || s === 503 || s === 504 || (typeof s === 'number' && s >= 520 && s <= 530);
 }
 
-/** True for an error that means Synapse could not be reached (not an answer it gave, and not a bug). */
+/** True for an error that means Synapse could not be reached (not an answer it gave, and not a bug).
+ *  It also tells this page so (``markUnreachable``): calls that do not pass through the worker (note
+ *  saves, changes sent later) would otherwise leave the page believing Synapse answers, and nothing
+ *  would ask again when it does. */
 export function unreachable(e: unknown): boolean {
-  return unreachableStatus((e as { status?: number } | null)?.status);
+  const down = unreachableStatus((e as { status?: number } | null)?.status);
+  if (down) markUnreachable();
+  return down;
+}
+
+/** Synapse did not answer a call of this page: the pill says so, and the page asks again every
+ *  15 s; once it answers, what waits is sent (offlineSync.ts, on OFFLINE_EVENT). */
+export function markUnreachable(): void {
+  if (!offlineEnabled() || !serverUp) return;
+  serverUp = false;
+  refresh();
+  changed();
+  window.clearTimeout(probe);
+  probe = window.setTimeout(checkServer, 15000);
 }
 
 /** A refusal that may go away by itself: Synapse unreachable, busy or failing, or this device
  *  signed out (it signs in again). A queued change answered so waits; any other refusal is final. */
 export function tryAgainLater(e: unknown): boolean {
   const s = (e as { status?: number } | null)?.status;
-  return unreachableStatus(s) || s === 401 || s === 403 || s === 408 || s === 429 || (typeof s === 'number' && s >= 500);
+  return unreachable(e) || s === 401 || s === 403 || s === 408 || s === 429 || (typeof s === 'number' && s >= 500);
 }
 
 const inFrame = typeof window !== 'undefined' && window.top !== window;   // the viewer runs in an iframe: the main page shows the pill

@@ -41,7 +41,8 @@ PDF = APP / "tests" / "e2e" / "fixtures" / "twocolumn.pdf"
 results = []
 
 SERVER = f"""
-import sys, shutil
+import logging, sys, shutil
+logging.getLogger('werkzeug').setLevel(logging.ERROR)  # the checks' own lines stay readable
 sys.path.insert(0, {str(APP)!r})
 from backend import create_app
 from backend.config import Config
@@ -222,6 +223,25 @@ async def main():
         check("the pill says Synapse can't be reached", "can’t be reached" in (pill or ""), pill)
         check("nothing the app needs at start is missing", not bad, "; ".join(sorted(set(bad))[:8]))
 
+        # A note open in the editor (read from Synapse, never made available offline) when the
+        # connection drops still saves (locally), and the notes search finds it offline. (Synapse
+        # answers for a moment here: before any change to papers waits, so none goes in now.)
+        mode["now"] = "pass"
+        note = requests.post(f"{BASE}/api/notes/note", json={"title": "Train ideas"}, timeout=5).json()
+        opened = await page.evaluate(f"async () => {{ {API} return (await api.getNote({note['path']!r})).hash; }}")
+        mode["now"] = "502"
+        saved_note = await page.evaluate(f"""async () => {{ {API}
+          const r = await api.saveNote({note["path"]!r}, '# Train ideas\\n\\nwritten between stations\\n', {opened!r});
+          const found = (await api.searchNotes('between stations')).results.map((x) => x.path);
+          return [r.hash, found];
+        }}""")
+        check(
+            "a note open when the connection dropped saves locally",
+            str(saved_note[0]).startswith("local:"),
+            str(saved_note),
+        )
+        check("the notes search works offline", saved_note[1] == [note["path"]], str(saved_note))
+
         # Changes to papers while Synapse cannot be reached.
         got = await page.evaluate(f"""async () => {{ {API}
           const it = await api.updateItem('{alpha}', {{ journal: 'PRX' }});
@@ -249,24 +269,6 @@ async def main():
             str(got),
         )
         check("the paper's details show the edit", got["detail"] == "PRX")
-
-        # A note open in the editor (read from Synapse, never made available offline) when the
-        # connection drops still saves (locally), and the notes search finds it offline.
-        mode["now"] = "pass"
-        note = requests.post(f"{BASE}/api/notes/note", json={"title": "Train ideas"}, timeout=5).json()
-        opened = await page.evaluate(f"async () => {{ {API} return (await api.getNote({note['path']!r})).hash; }}")
-        mode["now"] = "502"
-        saved_note = await page.evaluate(f"""async () => {{ {API}
-          const r = await api.saveNote({note["path"]!r}, '# Train ideas\\n\\nwritten between stations\\n', {opened!r});
-          const found = (await api.searchNotes('between stations')).results.map((x) => x.path);
-          return [r.hash, found];
-        }}""")
-        check(
-            "a note open when the connection dropped saves locally",
-            str(saved_note[0]).startswith("local:"),
-            str(saved_note),
-        )
-        check("the notes search works offline", saved_note[1] == [note["path"]], str(saved_note))
 
         # An annotation change Synapse will refuse (the annotation does not exist).
         res = await page.evaluate("""async () => {
@@ -314,7 +316,14 @@ async def main():
         await page.keyboard.press("Control+,")
         await page.click('.settings-nav [data-nav="offline"]')
         row = page.locator('[data-offline-row^="anno:"]')
-        found = await wait_for(lambda: row.count(), timeout=20)
+
+        async def refused_listed():
+            await page.evaluate(
+                "navigator.serviceWorker.controller?.postMessage('flush')"
+            )  # rather than its 30 s retry
+            return await row.count()
+
+        found = await wait_for(refused_listed, timeout=40, every=2)
         check(
             "a refused annotation change is listed with Retry and Discard",
             found == 1 and await row.locator("text=Discard").count() == 1,
