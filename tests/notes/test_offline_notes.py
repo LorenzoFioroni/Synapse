@@ -68,6 +68,23 @@ def test_a_note_created_offline(ns):
     assert got["status"] == "applied" and ns.vault.read("trip/ideas.md")[0] == "# Ideas\n"
 
 
+def test_a_note_created_offline_whose_name_was_taken_gets_a_free_name(ns):
+    here = ns.create(title="Ideas")  # made here meanwhile, under the name the device chose
+    mine = "# Ideas\n\nfrom the train\n"
+    got = ns.apply_offline(here["path"], None, None, [{"text": mine, "at": ms(time.time())}])
+    assert got["status"] == "applied" and got["renamed_from"] == here["path"] and got["path"] != here["path"]
+    assert ns.vault.read(got["path"])[0] == mine
+    assert "from the train" not in ns.vault.read(here["path"])[0]  # the other note is untouched
+
+
+def test_a_note_created_offline_sent_twice_is_not_duplicated(ns):
+    mine = "# Twice\n\nonce\n"
+    first = ns.apply_offline("Twice.md", None, None, [{"text": mine, "at": ms(time.time())}])
+    again = ns.apply_offline("Twice.md", None, None, [{"text": mine, "at": ms(time.time())}])
+    assert again["status"] == "applied" and again["path"] == first["path"] == "Twice.md"
+    assert "renamed_from" not in again and not ns.vault.exists("Twice 2.md")
+
+
 def test_a_clock_in_the_future_is_not_believed(ns):
     n = ns.create(title="Clock")
     base, h = ns.vault.read(n["path"])

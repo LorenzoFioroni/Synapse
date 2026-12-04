@@ -456,7 +456,9 @@ class NotesService:
         change here meanwhile, each version is committed as it was made; otherwise each is merged
         (three-way) with the note as it is now first. Nothing is written when a merge conflicts:
         the answer is ``status: "conflict"`` with the texts, for the user to resolve; a note deleted
-        here meanwhile answers ``status: "deleted"``."""
+        here meanwhile answers ``status: "deleted"``. A note created offline whose name was taken here
+        meanwhile is created under a free name (``path`` in the answer, ``renamed_from``) rather than
+        merged into a note it has nothing to do with."""
         path = self.vault.clean_rel(path)
         if not path.endswith(".md"):
             raise ValueError("Only notes can be edited offline.")
@@ -473,6 +475,14 @@ class NotesService:
         current = self._current_text(path)
         if current is None and base_hash is not None:
             return {"status": "deleted", "path": path, "mine": clean[-1][0]}
+        renamed_from = None
+        if base_hash is None and current is not None:
+            if current == clean[-1][0]:  # sent before, and its answer was lost: it is in already
+                h = self.vault.current_hash(path)
+                return {"status": "applied", "path": path, "hash": h, "text": current, "info": self.index.note(path),
+                        **self._lock_state(path, current)}  # fmt: skip
+            renamed_from, path = path, self._unique_path(path)
+            current = None
         if current is not None:
             self.require_open(path, current, extend=True)
         cur_hash = self.vault.current_hash(path) if current is not None else None
@@ -499,7 +509,7 @@ class NotesService:
         self._changed()
         self._saved(path, h, "app")
         final = clean[-1][0]
-        return {
+        out = {
             "status": status,
             "path": path,
             "hash": h,
@@ -507,6 +517,9 @@ class NotesService:
             "info": self.index.note(path),
             **self._lock_state(path, final),
         }
+        if renamed_from:
+            out["renamed_from"] = renamed_from
+        return out
 
     def _current_text(self, path: str) -> str | None:
         try:

@@ -1187,8 +1187,10 @@ A device with Settings → Offline Use on keeps working when Synapse cannot be r
    seconds since the epoch, or `None` for an ordinary request) and decides how the change merges
    with what changed meanwhile. To ask the user, return `replay.conflict("One sentence.",
    retry={…})` (a 409): the app shows the sentence with **Keep the version in Synapse** and **Keep
-   mine**, which sends `retry` to the same route again with `replay.forced()` true. Any other
-   refusal drops the write and tells the user; no answer leaves it (and the ones after it) for later.
+   mine**, which sends `retry` to the same route again with `replay.forced()` true. A final refusal
+   (400, 404, 422…) sets the write aside and tells the user: Settings → Offline Use lists it to
+   retry or discard. No answer, a server error (5xx), 408, 429 or a sign-in needed (401, 403)
+   leaves it, and the ones after it, for later.
 
 Write routes so a write sent twice does no harm (a device may lose the answer): Tasks lets the
 device choose a new task's id, and a second create with the same id answers with the task.

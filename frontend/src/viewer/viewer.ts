@@ -603,8 +603,9 @@ function initPdf(pdfUrl: string): void {
   // The image decoders (JPEG 2000, JBIG2, colour profiles) and the standard fonts are served from
   // vendor/, so PDFs render the same offline.
   const base = new URL('vendor/pdfjs/', document.baseURI).href;
-  // Whole-file requests (no ranges), so the service worker can keep the PDF for offline reading.
-  pdfjsLib.getDocument({ url: pdfUrl, disableRange: true, disableStream: true, wasmUrl: base + 'wasm/', iccUrl: base + 'iccs/',
+  // Large files load in parts (ranges); a PDF saved for offline use answers them from its saved
+  // copy (sw.js), so the viewer needs no setting for that.
+  pdfjsLib.getDocument({ url: pdfUrl, wasmUrl: base + 'wasm/', iccUrl: base + 'iccs/',
     standardFontDataUrl: base + 'standard_fonts/' }).promise.then(async function(pdfDoc_) {
     pdfDoc = pdfDoc_;
     await layoutPages();

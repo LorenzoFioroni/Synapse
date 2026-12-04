@@ -14,7 +14,7 @@
 // listing shows Synapse's notes with the log applied; a kept note's record follows the changes
 // (``origin`` is where Synapse has it). offlineSync.ts makes the changes in Synapse in the same
 // order, before the notes' edits go in.
-import { offlineEnabled, offlineNow } from './offline.js';
+import { offlineEnabled, offlineNow, unreachable } from './offline.js';
 import type { NoteFile, NoteMoved, NotePdf, NotesListing } from './types.js';
 
 const DB = 'synapse-offline-notes';
@@ -269,11 +269,11 @@ export const chosenPaths = (listing: NotesListing): string[] => listing.notes.ma
 /* ------------------------------------------------------------------ the note calls */
 type Net<T> = () => Promise<T>;
 
-/** True for an error that means Synapse could not be reached (not an answer it gave). */
-export function unreachable(e: unknown): boolean {
-  const s = (e as { status?: number } | null)?.status;
-  return s === 0 || s === 503 || s === undefined;
-}
+export { unreachable };
+
+/** The notes this page opened from Synapse (not locked), in memory only: an open note that was not
+ *  kept can still save locally when the connection drops, merged later against this text. */
+const opened = new Map<string, { hash: string; text: string; info: NoteFile['info'] }>();
 
 let localSeq = 0;
 const newLocalHash = () => `local:${Date.now().toString(36)}${(localSeq++).toString(36)}`;
@@ -305,6 +305,7 @@ export const notesOffline = {
     if (n && notePending(path)) return asFile(n);
     try {
       const r = await net();
+      if (r.locked) opened.delete(path); else opened.set(path, { hash: r.hash, text: r.text, info: r.info });
       void remember(r);
       return r;
     } catch (e) {
@@ -336,10 +337,16 @@ export const notesOffline = {
     try {
       const r = await net(hash);
       if (n) await putNote({ ...n, baseHash: r.hash, baseText: text, text, versions: [], conflict: null });
+      else if (opened.has(path)) opened.set(path, { ...opened.get(path)!, hash: r.hash, text });
       return r;
     } catch (e) {
-      if (n && offlineEnabled() && unreachable(e)) return saveLocally(n, text);
-      throw e;
+      if (!offlineEnabled() || !unreachable(e)) throw e;
+      if (n) return saveLocally(n, text);
+      // open, but not kept: it is kept from now on, until its edits are in Synapse
+      const was = opened.get(path);
+      if (!was || !hash || was.hash !== hash) throw e;
+      const adopted: LocalNote = { path, baseHash: was.hash, baseText: was.text, text: was.text, versions: [], file: { info: was.info }, conflict: null };
+      return saveLocally(adopted, text);
     }
   },
 
@@ -471,10 +478,28 @@ export const notesOffline = {
     return { paths: notes, pdfs, skipped: [] };
   },
 
+  /** Search the notes' text: Synapse's search; offline, the notes kept here (their text and title). */
+  async search<T extends { results: { path: string; title: string | null; snippet: string }[] }>(q: string, net: Net<T>): Promise<T | { results: { path: string; title: string | null; snippet: string }[] }> {
+    try { return await net(); } catch (e) {
+      if (!offlineEnabled() || !unreachable(e)) throw e;
+      await loadNotes();
+      const fold = (x: string) => x.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+      const terms = fold(q).split(/\s+/).filter(Boolean);
+      const results = localNotes().filter((n) => !n.trashed).flatMap((n) => {
+        const hay = fold(`${n.path}\n${n.text}`);
+        if (!terms.every((t) => hay.includes(t))) return [];
+        const at = Math.max(0, fold(n.text).indexOf(terms[0]));
+        const snippet = n.text.slice(Math.max(0, at - 60), at + 140).replace(/\s+/g, ' ').trim();
+        return [{ path: n.path, title: titleOf(n.text), snippet }];
+      });
+      return { results };
+    }
+  },
+
   /** POST a new note: in Synapse, or here while it cannot be reached. */
   async create<T>(data: { title?: string; folder?: string; path?: string; item_id?: string }, net: Net<T>): Promise<T | NoteFile> {
     try { return await net(); } catch (e) {
-      if (!offlineEnabled() || !offlineNow() || !unreachable(e) || data.item_id) throw e;
+      if (!offlineEnabled() || !unreachable(e) || data.item_id) throw e;
       await loadNotes();
       const title = (data.title || 'Untitled').trim();
       const folder = (data.folder || '').replace(/^\/+|\/+$/g, '');

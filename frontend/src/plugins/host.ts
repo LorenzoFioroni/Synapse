@@ -22,7 +22,7 @@ import { feedback } from './feedback.js';
 import { notesContext } from './notes.js';
 import { registerMarkdown, registerFigures } from './markdownHost.js';
 import { registerTaskIntegration } from './taskHost.js';
-import { offlineEnabled, offlineNow } from '../offline.js';
+import { offlineEnabled, offlineNow, unreachable } from '../offline.js';
 import { type WriteMethod, flushQueue, loadQueue, onSynced, pendingWrites, queueWrite } from './offlineQueue.js';
 
 interface Loaded {
@@ -116,7 +116,7 @@ function contextFor(info: PluginInfo, rec: Loaded): PluginContext {
     try {
       return await call<T>(method, path, body ?? {}, undefined, options?.signal);
     } catch (e) {
-      if (!queueable || ![0, 502, 503, 504].includes((e as ApiError).status)) throw e;
+      if (!queueable || !unreachable(e)) throw e;
       return queue();
     }
   };

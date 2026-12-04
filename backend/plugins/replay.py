@@ -12,27 +12,6 @@ headers, and the plugin's route decides how they merge with what changed meanwhi
 
 from __future__ import annotations
 
-import time
+from ..replay import FORCE_HEADER, OFFLINE_HEADER, conflict, forced, replayed_at
 
-from flask import jsonify, request
-
-OFFLINE_HEADER = "X-Synapse-Offline"  # when the change was made, ms since the epoch
-FORCE_HEADER = "X-Synapse-Offline-Force"
-
-
-def replayed_at() -> float | None:
-    raw = request.headers.get(OFFLINE_HEADER, "")
-    try:
-        at = float(raw) / 1000
-    except ValueError:
-        return None
-    return min(max(at, 0.0), time.time())  # a device clock ahead is not believed
-
-
-def forced() -> bool:
-    return request.headers.get(FORCE_HEADER) == "1"
-
-
-def conflict(message: str, *, retry: dict | None = None, **extra):
-    """A 409 the app shows to the user (``message``, one sentence); ``retry``: what Keep mine sends."""
-    return jsonify(error=message, conflict={"message": message, "retry": retry, **extra}), 409
+__all__ = ["FORCE_HEADER", "OFFLINE_HEADER", "conflict", "forced", "replayed_at"]

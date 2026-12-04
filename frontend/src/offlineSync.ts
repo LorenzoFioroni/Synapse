@@ -3,14 +3,18 @@
 // it quietly when it starts, so a new version and new papers are saved too. PDFs are saved only one
 // by one, when the user makes them available offline (offlineMenuEntry). See docs/offline.md.
 import { api, fileUrl } from './api.js';
-import { OFFLINE_EVENT, forgetFiles, offlineEnabled, offlineNow, offlineSupported, pdfSaved, pruneFiles, refreshSaved, removeOfflineCopy, saveFiles, setOfflineFlag, startOffline } from './offline.js';
-import { PLACES_EVENT, type LocalNote, type PlaceOp, chosen, chosenPaths, dropNote, dropOp, folderChosen, setChosen, loadNotes, localNote, localNotes, notePending, noteChosen, originsAfter, originsGone, placeOps, retarget, putNote, removeLocalNotes, sentTrash, setNotesPusher, settleRecords, unreachable } from './offlineNotes.js';
-import { flushQueue, loadQueue, queuedCount, removeQueue, setBeforeFlush } from './plugins/offlineQueue.js';
-import { emit } from './store.js';
-import type { Attachment, Item } from './types.js';
+import { OFFLINE_EVENT, SIGNED_OUT_EVENT, forgetFiles, putSaved, refreshPill, setRefusedNotice, setWaitingCounter, signInNeeded, tellWorker, tryAgainLater, offlineEnabled, offlineNow, offlineSupported, pdfSaved, pruneFiles, refreshSaved, removeOfflineCopy, saveFiles, setOfflineFlag, startOffline } from './offline.js';
+import { NOTES_EVENT, PLACES_EVENT, type LocalNote, type PlaceOp, chosen, chosenPaths, dropNote, dropOp, folderChosen, setChosen, loadNotes, localNote, localNotes, notePending, noteChosen, originsAfter, originsGone, placeOps, retarget, putNote, rekeyNote, removeLocalNotes, sentTrash, setNotesPusher, settleRecords } from './offlineNotes.js';
+import { PLUGINS_QUEUE_EVENT, flushQueue, loadQueue, queuedCount, removeQueue, setBeforeFlush } from './plugins/offlineQueue.js';
+import { loadItems } from './actions.js';
+import { type ApiError } from './api.js';
+import { LIBRARY_EVENT, dropLibraryOp, forgetSavedLibrary, libraryOps, loadLibraryQueue, removeLibraryQueue, setLibraryOpAside, setLibraryPusher } from './offlineLibrary.js';
+import { emit, state } from './store.js';
+import { openDialog } from './ui/dialog.js';
+import type { Attachment, Item, Sidebar } from './types.js';
 import type { MenuEntry } from './ui/menu.js';
 import { toast } from './ui/toast.js';
-import { plural, storage, store } from './util.js';
+import { escapeHtml, plural, storage, store } from './util.js';
 
 export const SYNC_EVENT = 'zc:offline-sync';
 const VERSION_KEY = 'zc.offline.shell';   // the app version that was saved
@@ -64,7 +68,7 @@ let running: Promise<void> | null = null;
 
 /** Saves what is missing (or, with ``all``, everything again). Calls while one runs share it. */
 export function syncOffline(all = false): Promise<void> {
-  if (!offlineEnabled() || !navigator.onLine) return Promise.resolve();
+  if (!offlineEnabled() || !navigator.onLine || signInNeeded()) return Promise.resolve();
   running ||= run(all).finally(() => { running = null; syncState.running = false; tick(); });
   return running;
 }
@@ -80,9 +84,13 @@ async function run(all: boolean): Promise<void> {
   // 2. the library, and what the app needs to show it
   Object.assign(syncState, { step: 'Library', done: 0, total: 0 });
   tick();
+  await tellWorker('flush');   // the annotation changes waiting
   await pushNotes();
+  await flushLibrary();
   await flushPlugins();
   const [library, notes, plugins] = await Promise.all([api.listItems({ view: 'library' }), api.notes().catch(() => null), api.plugins().catch(() => null)]);
+  // the trash and the duplicates too: offline, every other view is worked out from these (offlineLibrary.ts)
+  const [trash] = await Promise.all([api.listItems({ view: 'trash' }).catch(() => null), api.listItems({ view: 'duplicates' }).catch(() => null)]);
   // the routes plugins keep for offline use (API 1.16)
   const kept = (plugins?.plugins || []).filter((p) => p.running && p.offline?.keep.length)
     .flatMap((p) => p.offline!.keep.map((k) => `/api/plugins/${encodeURIComponent(p.id)}${k}`));
@@ -90,15 +98,152 @@ async function run(all: boolean): Promise<void> {
   if (notes) await keepNotes(chosenPaths(notes));
   await saveFiles(startupData(), true);
   const items = library.items.filter((it) => !it._outside);
-  await saveAll('Library', items.map((it) => `/api/items/${it.id}`));
-  // 3. the PDFs made available offline: their annotations again (they may have changed elsewhere);
-  //    the saved PDFs that left the library are forgotten
+  await savePapers(items, all);
+  // 3. the PDFs made available offline (and new papers' PDFs in folders kept offline): their
+  //    annotations again (they may have changed elsewhere); a PDF changed in Synapse is saved
+  //    again; what left the library is forgotten
   await refreshSaved();
   const pdfs = [...pdfsOf(items), ...(notes?.pdfs || []).map((p) => ({ id: 0, url: `/api/note-pdfs/${p.id}/file`, type: 'pdf' }))];
-  await saveFiles(pdfs.filter((a) => pdfSaved(fileUrl(a))).map(annotationsUrl), true);
-  await pruneFiles(pdfs.flatMap((a) => [fileUrl(a), annotationsUrl(a)]));
+  const inFolders = pdfsOf(items.filter((it) => inKeptFolder(it, library.sidebar))).filter((a) => !pdfSaved(fileUrl(a)));
+  if (inFolders.length) await saveAll('PDFs', inFolders.flatMap((a) => [fileUrl(a), annotationsUrl(a)]), true);
   await refreshSaved();
+  const keptPdfs = pdfs.filter((a) => pdfSaved(fileUrl(a)));
+  await saveFiles(keptPdfs.map(annotationsUrl), true);
+  await saveFiles(await changedPdfs(keptPdfs.map((a) => fileUrl(a))), true);
+  await pruneFiles(pdfs.flatMap((a) => [fileUrl(a), annotationsUrl(a)]));
+  await pruneFiles([...items, ...(trash?.items || [])].map((it) => `/api/items/${encodeURIComponent(it.id)}`), ['item']);
+  await pruneFiles([], ['list']);
+  await refreshSaved();
+  forgetSavedLibrary();
   if (offlineEnabled()) store(DONE_KEY, { at: Date.now(), failed: syncState.failed });
+  await warnIfStorageFull();
+}
+
+/* ------------------------------------------------------------------ papers */
+const PAPERS_KEY = 'zc.offline.papers';   // id → what the saved copy of the paper was, to save only papers that changed
+const signature = (it: Item) => JSON.stringify([it.date_modified, it.title, (it.attachments || []).map((a) => [a.id, a.name]), it.tags, it.folder_ids, it._f]);
+
+/** Saves each paper's details (the item pane reads them) in batches, only for papers new or changed
+ *  since the last save (all of them with ``all``). */
+async function savePapers(items: Item[], all: boolean): Promise<void> {
+  const before = all ? {} : storage<Record<string, string>>(PAPERS_KEY, {});
+  const want = items.filter((it) => before[it.id] !== signature(it));
+  const now: Record<string, string> = Object.fromEntries(items.filter((it) => before[it.id] === signature(it)).map((it) => [it.id, before[it.id]]));
+  Object.assign(syncState, { step: 'Library', done: 0, total: want.length });
+  tick();
+  const BATCH = 100;
+  for (let i = 0; i < want.length; i += BATCH) {
+    if (!offlineEnabled()) return;
+    const ids = want.slice(i, i + BATCH);
+    try {
+      const r = await api.offlineLibraryOps.full(ids.map((it) => it.id));
+      await putSaved(r.items.map((it) => [`/api/items/${encodeURIComponent(it.id)}`, it]));
+      for (const it of ids) if (r.items.some((x) => x.id === it.id)) now[it.id] = signature(it);
+    } catch (e) {
+      if (tryAgainLater(e)) break;
+      syncState.failed += ids.length;
+    }
+    syncState.done = Math.min(want.length, i + BATCH);
+    tick();
+  }
+  if (offlineEnabled()) store(PAPERS_KEY, now);
+}
+
+/** The saved PDFs whose file changed in Synapse (asked with HEAD, compared by ETag, date and size). */
+async function changedPdfs(urls: string[]): Promise<string[]> {
+  const out: string[] = [];
+  for (const u of urls) {
+    const old = await savedHeaders(u);
+    if (!old) continue;
+    try {
+      const r = await fetch(u, { method: 'HEAD', cache: 'no-store' });
+      if (!r.ok) continue;
+      const same = (k: string) => !r.headers.get(k) || !old.get(k) || r.headers.get(k) === old.get(k);
+      if (!same('ETag') || !same('Last-Modified') || !same('Content-Length')) out.push(u);
+    } catch { return out; }   // unreachable: next time
+  }
+  return out;
+}
+
+async function savedHeaders(url: string): Promise<Headers | null> {
+  try { return (await (await caches.open('synapse-offline-v1')).match(url))?.headers ?? null; } catch { return null; }
+}
+
+/* ------------------------------------------------------------------ storage */
+let warned = false;
+/** Says once per page when the saved copy uses most of what the browser allows Synapse. */
+async function warnIfStorageFull(): Promise<void> {
+  if (warned) return;
+  const s = await storageUse();
+  if (!s || s.usage / s.quota < 0.8) return;
+  warned = true;
+  toast(`Offline copies use ${Math.round((100 * s.usage) / s.quota)} % of the space this browser allows Synapse. Remove some PDFs' offline copies before it runs out.`,
+    { type: 'error', timeout: 0, action: { label: 'Show', run: () => emit('open-settings', 'offline') } });
+}
+
+export async function storageUse(): Promise<{ usage: number; quota: number } | null> {
+  try {
+    const { usage, quota } = await navigator.storage.estimate();
+    return usage !== undefined && quota ? { usage, quota } : null;
+  } catch { return null; }
+}
+
+/* ------------------------------------------------------------------ the library's changes */
+let libraryFlushing: Promise<void> | null = null;
+
+/** Sends the changes to papers made offline (offlineLibrary.ts), in order. A field changed in
+ *  Synapse meanwhile asks (keep Synapse's or mine); a final refusal sets the change aside. */
+export function flushLibrary(): Promise<void> {
+  libraryFlushing ||= doFlushLibrary().finally(() => { libraryFlushing = null; });
+  return libraryFlushing;
+}
+
+async function doFlushLibrary(): Promise<void> {
+  await loadLibraryQueue();
+  const todo = libraryOps();
+  if (!todo.length) return;
+  const L = api.offlineLibraryOps;
+  let any = false;
+  for (const op of todo) {
+    try {
+      if (op.kind === 'update') await L.update(op.id, op.changes, op.base, op.at);
+      else if (op.kind === 'tags') await L.tags(op.ids, op.add, op.remove, op.at);
+      else if (op.kind === 'folders') await L.folders(op.ids, op.add, op.remove, op.at);
+      else if (op.kind === 'trash') await L.trash(op.ids, op.at);
+      else await L.restore(op.ids, op.at);
+    } catch (e) {
+      if (tryAgainLater(e)) break;   // still away, failing or signed out: the rest waits, in order
+      const err = e as ApiError;
+      const c = (err.data as { conflict?: { message?: string; retry?: Record<string, unknown> } } | null)?.conflict;
+      if (err.status === 409 && c && op.kind === 'update') {
+        // the other fields went in; these were changed in Synapse too
+        const keep = await openDialog({
+          title: 'Changed in Synapse too',
+          subtitle: 'While you were offline, this paper was also changed in Synapse.',
+          dismissable: false,
+          render: (b) => { b.innerHTML = `<p style="margin:0">${escapeHtml(c.message || err.message)}</p>`; },
+          buttons: [{ label: 'Keep the version in Synapse', value: 'theirs' }, { label: 'Keep mine', kind: 'primary', value: 'mine' }],
+        });
+        if (keep === 'mine' && c.retry) {
+          try { await L.update(op.id, c.retry, null, op.at); } catch (e2) {
+            if (tryAgainLater(e2)) break;
+            await setLibraryOpAside(op, (e2 as ApiError).status ?? 0, (e2 as Error).message);
+            any = true;
+            continue;
+          }
+        }
+      } else {
+        await setLibraryOpAside(op, err.status ?? 0, err.message);
+        toast(`A change to papers made offline was not accepted: ${err.message}. It waits in Settings → Offline Use.`,
+          { type: 'error', timeout: 10000, action: { label: 'Show', run: () => emit('open-settings', 'offline') } });
+        any = true;
+        continue;
+      }
+    }
+    await dropLibraryOp(op);
+    any = true;
+  }
+  if (any) { forgetSavedLibrary(); await loadItems(); }
 }
 
 /* ------------------------------------------------------------------ plugins */
@@ -133,7 +278,7 @@ async function doPush(): Promise<void> {
     const sent = n.versions.length;
     let r;
     try { r = await api.applyOfflineNote(n.path, n.baseHash, n.baseText, n.versions); } catch (e) {
-      if (unreachable(e)) return;   // still away: try again later
+      if (tryAgainLater(e)) return;   // still away, failing or signed out: try again later
       toast(`Your offline edits to “${n.path}” could not be brought in: ${(e as Error).message}`, { type: 'error', timeout: 8000 });
       continue;
     }
@@ -145,8 +290,14 @@ async function doPush(): Promise<void> {
     }
     const rest = now.versions.slice(sent);
     const last = n.versions[sent - 1].text;
+    const moved = r.renamed_from && r.path !== n.path;   // made offline under a name taken meanwhile
+    if (moved) {
+      await rekeyNote(n.path, { ...now, path: r.path });
+      toast(`“${nameOf(n.path)}” was also made in Synapse while you were offline: yours is saved as “${nameOf(r.path)}”.`,
+        { timeout: 12000, action: { label: 'Open', run: () => emit('open-note', { path: r.path }) } });
+    }
     await putNote({
-      ...now, versions: rest, conflict: null, file: { ...(now.file || {}), info: (r as { info?: NoteLocalInfo }).info ?? now.file?.info ?? null },
+      ...now, path: r.path, versions: rest, conflict: null, file: { ...(now.file || {}), info: (r as { info?: NoteLocalInfo }).info ?? now.file?.info ?? null },
       // edits made while these went in are merged next time against what was sent (or taken as they are when it went in unchanged)
       baseHash: rest.length && r.status === 'merged' ? `merged:${r.hash}` : r.hash!,
       baseText: rest.length ? last : r.text!,
@@ -184,7 +335,7 @@ async function pushPlaces(): Promise<boolean> {
         await originsAfter(op);
       } else await pushTrash(op, refused);
     } catch (e) {
-      if (unreachable(e)) return false;
+      if (tryAgainLater(e)) return false;
       if (op.kind === 'move') {
         if (status(e) === 404) await originsGone(op);
         refused.push(`“${nameOf(op.from)}” could not be ${op.what === 'folder' || op.from.replace(/[^/]*$/, '') === op.to.replace(/[^/]*$/, '') ? 'renamed' : 'moved'} to “${op.to}”: ${why(e)}`);
@@ -292,6 +443,7 @@ const annotationsUrl = (a: Pdf): string => (a.url.startsWith('/api/note-pdfs/') 
 /** Saves the PDFs (and their annotations) for offline use, or deletes their saved copies. */
 export async function setPdfsOffline(pdfs: Pdf[], on: boolean): Promise<void> {
   const what = pdfs.length === 1 ? 'PDF' : plural(pdfs.length, 'PDF');
+  if (!pdfs.length) return;
   if (!on) {
     await forgetFiles(pdfs.flatMap((a) => [fileUrl(a), annotationsUrl(a)]));
     await refreshSaved();
@@ -306,6 +458,53 @@ export async function setPdfsOffline(pdfs: Pdf[], on: boolean): Promise<void> {
   const missing = pdfs.filter((a) => !pdfSaved(fileUrl(a))).length;
   if (missing) toast(`${plural(missing, 'PDF')} could not be saved for offline use. Try again when Synapse can be reached.`, { type: 'error' });
   else toast(`${what === 'PDF' ? 'The PDF is' : `${what} are`} available offline`, { type: 'success' });
+}
+
+/* ------------------------------------------------------------------ a folder's PDFs */
+const PDF_FOLDERS_KEY = 'zc.offline.pdfFolders';   // folders whose papers' PDFs are kept offline, new ones included
+const pdfFolders = (): number[] => storage<number[]>(PDF_FOLDERS_KEY, []);
+
+function folderScope(ids: number[], sidebar: Sidebar): Set<number> {
+  const out = new Set(ids);
+  if (state.settings?.show_subfolder_items === false) return out;
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const f of sidebar.folders) if (f.parent_id !== null && out.has(f.parent_id) && !out.has(f.id)) { out.add(f.id); grew = true; }
+  }
+  return out;
+}
+
+/** Whether ``it`` is in a folder whose PDFs are kept offline. */
+function inKeptFolder(it: Item, sidebar: Sidebar): boolean {
+  const kept = pdfFolders();
+  if (!kept.length || it.deleted_at) return false;
+  const scope = folderScope(kept, sidebar);
+  return (it.folder_ids || []).some((f) => scope.has(f));
+}
+
+/** The folder menu's entry that keeps the PDFs of its papers offline, those added later too, or
+ *  stops; none while offline use is off. */
+export function folderOfflineEntry(folderId: number): MenuEntry | null {
+  if (!offlineEnabled()) return null;
+  const papers = async () => (await api.listItems({ view: `folder:${folderId}` })).items.filter((it) => !it._outside);
+  if (pdfFolders().includes(folderId)) {
+    return { label: 'Remove Offline Copies of Its PDFs', icon: 'download', run: async () => {
+      store(PDF_FOLDERS_KEY, pdfFolders().filter((f) => f !== folderId));
+      try {
+        // PDFs still kept through another folder stay
+        const still = (it: Item) => inKeptFolder(it, state.sidebar);
+        await setPdfsOffline(pdfsOf((await papers()).filter((it) => !still(it))).filter((a) => pdfSaved(fileUrl(a))), false);
+      } catch (e) { toast((e as Error).message, { type: 'error' }); }
+    } };
+  }
+  return { label: 'Make Its PDFs Available Offline', icon: 'download', run: async () => {
+    store(PDF_FOLDERS_KEY, [...new Set([...pdfFolders(), folderId])]);
+    try {
+      const pdfs = pdfsOf(await papers());
+      if (pdfs.length) await setPdfsOffline(pdfs, true);
+      else toast('This folder has no PDFs yet: the ones added later are saved for offline use.', { type: 'success' });
+    } catch (e) { toast(`The PDFs are saved at the next save, when Synapse can be reached: ${(e as Error).message}`, { type: 'error' }); }
+  } };
 }
 
 /** The menu entry that makes these PDFs available offline, or removes them; none while offline use is off. */
@@ -336,17 +535,37 @@ export async function disableOffline(): Promise<void> {
   await removeOfflineCopy();
   await removeLocalNotes();
   await removeQueue();
+  await removeLibraryQueue();
+  try { for (const k of [PAPERS_KEY, PDF_FOLDERS_KEY]) localStorage.removeItem(k); } catch { /* private mode */ }
   await running?.catch(() => null);   // the save that was running notices and stops
   Object.assign(syncState, { running: false, step: '', done: 0, total: 0, failed: 0 });
   tick();
 }
 
+// The pill counts every change waiting, not only the annotations the worker knows about.
+setWaitingCounter(() => localNotes().filter((n) => notePending(n.path)).length + placeOps().length + queuedCount() + libraryOps().length);
+for (const ev of [NOTES_EVENT, LIBRARY_EVENT, PLUGINS_QUEUE_EVENT]) window.addEventListener(ev, () => refreshPill());
+
+// Annotation changes Synapse refused: said once, and they wait in Settings → Offline Use (timeout 0: until closed).
+setRefusedNotice((n) => {
+  toast(`Synapse did not accept ${n === 1 ? 'an annotation change' : `${n} annotation changes`} made offline. ${n === 1 ? 'It waits' : 'They wait'} in Settings → Offline Use, to retry or discard.`,
+    { type: 'error', timeout: 0, action: { label: 'Show', run: () => emit('open-settings', 'offline') } });
+});
+
+// Signed out (sw.js deleted the saved library): the kept notes go too, except those with changes not
+// yet in Synapse, which wait for signing in again.
+window.addEventListener(SIGNED_OUT_EVENT, () => {
+  void loadNotes().then(async () => { for (const n of localNotes()) if (!notePending(n.path)) await dropNote(n.path); });
+});
+
 // A change of place while Synapse answers, behind an earlier one that still waits: send them now.
 setNotesPusher(() => { setTimeout(() => { void pushNotes(); }, 0); });
+setLibraryPusher(() => { if (!offlineNow()) setTimeout(() => { void flushLibrary(); }, 0); });
 setBeforeFlush(() => pushNotes());
 
 // Quietly, a little after the app has started: new papers, and a new version of the app, get saved too.
-if (offlineEnabled()) setTimeout(() => { syncOffline().catch(() => null); }, 8000);
+// (checked then, not now: offline use may have turned itself back on meanwhile, offline.ts)
+setTimeout(() => { if (offlineEnabled()) syncOffline().catch(() => null); }, 8000);
 window.addEventListener('online', () => { if (offlineEnabled()) setTimeout(() => { syncOffline().catch(() => null); }, 3000); });
 // Synapse answers again (the browser may have been online all along): bring the notes' edits in at once.
 let wasOffline = false;
@@ -354,7 +573,7 @@ window.addEventListener(OFFLINE_EVENT, () => {
   const off = offlineNow();
   if (wasOffline && !off) {
     // the notes first: a task made offline may be shown in a note made offline
-    void pushNotes().then(() => (queuedCount() ? flushPlugins() : undefined)).catch(() => null);
+    void pushNotes().then(() => flushLibrary()).then(() => (queuedCount() ? flushPlugins() : undefined)).catch(() => null);
   }
   wasOffline = off;
 });

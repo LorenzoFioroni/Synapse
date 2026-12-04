@@ -6,7 +6,8 @@ import type {
   ItemFieldValue, NoteLocks, NoteLockState, Passkey, PasskeysOverview, PdfImport, PluginField, PluginInfo, PluginSource, PluginsOverview, RenamePlan, Schema, Settings, SettingsResponse, SmartFolder, Stats, Tag, Task,
   TaskChanges, TaskHistoryEntry, TaskRef, TasksOverview, UpdaterState, UpdateStatus, RemoteBackupSetup, RemoteBackupConfiguration, Backup,
 } from './types.js';
-import { offlineNow, pdfSaved } from './offline.js';
+import { deviceSignedOut, offlineNow, pdfSaved } from './offline.js';
+import { libraryOffline } from './offlineLibrary.js';
 import { localPdf, notesOffline } from './offlineNotes.js';
 import { toast } from './ui/toast.js';
 import { openNewWindow, openPageInNewWindow } from './windows.js';
@@ -41,7 +42,9 @@ async function request<T = unknown>(method: Method, url: string, body?: unknown,
   let data: any = null;
   try { data = await res.json(); } catch { /* empty body */ }
   if (res.status === 401 && data && data.paired === false) {
-    // This device was signed out (Settings → Devices): the page itself now explains how to pair again.
+    // This device was signed out (Settings → Devices): its offline copy of the library goes, and the
+    // page itself now explains how to pair again.
+    deviceSignedOut();
     setTimeout(() => location.reload(), 1500);
   }
   if (!res.ok) throw new ApiError((data && data.error) || `Request failed (${res.status})`, res.status, data);
@@ -57,14 +60,29 @@ export const api = {
   stats: () => request<Stats>('GET', '/api/stats'),
 
   // lean: no abstracts or empty fields in the list (the item pane fetches the whole item)
-  listItems: ({ view, q, mode, tags }: { view: string; q?: string; mode?: string; tags?: string[] }) => request<ItemList>('GET', `/api/items?${qs({ view, q, mode, tags: tags && tags.join(','), lean: 1 })}`),
-  itemsByIds: (ids: string[]) => request<ItemsByIds>('GET', `/api/items?ids=${encodeURIComponent(ids.join(','))}`),   // [] → just counts and sidebar
-  getItem: (id: string) => request<Item>('GET', `/api/items/${id}`),
+  // the library's reads and its changes to papers go through offlineLibrary.ts: offline, they are
+  // worked out from the saved library, and changes wait there to be sent
+  listItems: ({ view, q, mode, tags }: { view: string; q?: string; mode?: string; tags?: string[] }) => libraryOffline.list({ view, q, mode, tags },
+    () => request<ItemList>('GET', `/api/items?${qs({ view, q, mode, tags: tags && tags.join(','), lean: 1 })}`)),
+  itemsByIds: (ids: string[]) => libraryOffline.byIds(ids, () => request<ItemsByIds>('GET', `/api/items?ids=${encodeURIComponent(ids.join(','))}`)),   // [] → just counts and sidebar
+  getItem: (id: string) => libraryOffline.item(id, () => request<Item>('GET', `/api/items/${id}`)),
   createItem: (data: Partial<Item> = {}) => request<Item>('POST', '/api/items', data),
   updatePluginItem: (pid: string, id: string, changes: Record<string, unknown>) => request<Item>('PATCH', `/api/plugin-host/${encodeURIComponent(pid)}/items/${encodeURIComponent(id)}`, changes),
-  updateItem: (id: string, data: Partial<Item>) => request<Item>('PATCH', `/api/items/${id}`, data),
-  trash: (ids: string[]) => request('POST', '/api/items/trash', { ids }),
-  restore: (ids: string[]) => request('POST', '/api/items/restore', { ids }),
+  updateItem: (id: string, data: Partial<Item>) => libraryOffline.update(id, data, () => request<Item>('PATCH', `/api/items/${id}`, data)),
+  trash: (ids: string[]) => libraryOffline.trash(ids, () => request('POST', '/api/items/trash', { ids })),
+  restore: (ids: string[]) => libraryOffline.restore(ids, () => request('POST', '/api/items/restore', { ids })),
+  /** What offlineSync.ts sends for the changes to papers made offline (and saves papers with), past offlineLibrary.ts. */
+  offlineLibraryOps: {
+    update: (id: string, changes: Record<string, unknown>, base: Record<string, unknown> | null, at: number) =>
+      request<Item>('PATCH', `/api/items/${id}`, base ? { ...changes, _offline_base: base } : changes, undefined,
+        { 'X-Synapse-Offline': String(at), ...(base ? {} : { 'X-Synapse-Offline-Force': '1' }) }),
+    tags: (ids: string[], add: string[], remove: string[], at: number) => request('POST', '/api/items/tags', { ids, add, remove }, undefined, { 'X-Synapse-Offline': String(at) }),
+    folders: (ids: string[], add: number[], remove: number[], at: number) => request('POST', '/api/items/folders', { ids, add, remove }, undefined, { 'X-Synapse-Offline': String(at) }),
+    trash: (ids: string[], at: number) => request('POST', '/api/items/trash', { ids }, undefined, { 'X-Synapse-Offline': String(at) }),
+    restore: (ids: string[], at: number) => request('POST', '/api/items/restore', { ids }, undefined, { 'X-Synapse-Offline': String(at) }),
+    /** Whole papers, as getItem gives them, to save for offline use. */
+    full: (ids: string[]) => request<ItemsByIds>('GET', `/api/items?ids=${encodeURIComponent(ids.join(','))}&full=1`),
+  },
   deleteForever: (ids: string[]) => request('POST', '/api/items/delete', { ids }),
   emptyTrash: () => request('POST', '/api/trash/empty'),
   regenerateCitekeys: (ids: string[]) => request<{ keys: Record<string, string> }>('POST', '/api/items/citekeys', { ids }),
@@ -157,8 +175,8 @@ export const api = {
   createFolder: (name: string, parentId: number | null = null) => request<Folder>('POST', '/api/folders', { name, parent_id: parentId }),
   updateFolder: (id: number, data: { name?: string; parent_id?: number | null; position?: number }) => request('PATCH', `/api/folders/${id}`, data),
   deleteFolder: (id: number) => request('DELETE', `/api/folders/${id}`),
-  changeFolders: (ids: string[], add: number[] = [], remove: number[] = []) => request('POST', '/api/items/folders', { ids, add, remove }),
-  tagItems: (ids: string[], add: string[] = [], remove: string[] = []) => request('POST', '/api/items/tags', { ids, add, remove }),
+  changeFolders: (ids: string[], add: number[] = [], remove: number[] = []) => libraryOffline.folders(ids, add, remove, () => request('POST', '/api/items/folders', { ids, add, remove })),
+  tagItems: (ids: string[], add: string[] = [], remove: string[] = []) => libraryOffline.tags(ids, add, remove, () => request('POST', '/api/items/tags', { ids, add, remove })),
   updateTag: (id: number, data: { name?: string; color?: string | null }) => request<Tag>('PATCH', `/api/tags/${id}`, data),
   deleteTag: (id: number) => request('DELETE', `/api/tags/${id}`),
   createSmart: (name: string, query: string, mode: string) => request<SmartFolder>('POST', '/api/smart', { name, query, mode }),
@@ -199,7 +217,7 @@ export const api = {
   saveNote: (path: string, text: string, hash: string | null) => notesOffline.save(path, text, hash, (h) => request<NoteSaved>('PUT', '/api/notes/note', { path, text, hash: h })),
   /** Brings in a note's offline edits (offlineSync.ts; backend NotesService.apply_offline). */
   applyOfflineNote: (path: string, baseHash: string | null, baseText: string | null, versions: { text: string; at: number }[]) =>
-    request<{ status: 'applied' | 'merged' | 'conflict' | 'deleted'; path: string; hash?: string; text?: string; current?: string; base?: string; mine: string; merged?: string }>(
+    request<{ status: 'applied' | 'merged' | 'conflict' | 'deleted'; path: string; renamed_from?: string; hash?: string; text?: string; current?: string; base?: string; mine: string; merged?: string }>(
       'POST', '/api/notes/offline', { path, base_hash: baseHash, base_text: baseText, versions }),
   recreateNote: (path: string, text: string) => request<NoteSaved>('PUT', '/api/notes/note', { path, text, create: true }),
   // renaming, moving and deleting notes, PDFs and folders also work offline (offlineNotes.ts)
@@ -238,7 +256,7 @@ export const api = {
   itemNotes: (id: string) => request<ItemNotes>('GET', `/api/items/${id}/notes`),
   restoreNote: (trashId: string, path: string) => request('POST', '/api/notes/restore', { trash_id: trashId, path }),
   noteLinks: (path: string) => request<NoteLinks>('GET', `/api/notes/links?${qs({ path })}`),
-  searchNotes: (q: string) => request<{ results: { path: string; title: string | null; snippet: string; kind?: 'pdf'; id?: number }[] }>('GET', `/api/notes/search?${qs({ q })}`),
+  searchNotes: (q: string) => notesOffline.search(q, () => request<{ results: { path: string; title: string | null; snippet: string; kind?: 'pdf'; id?: number }[] }>('GET', `/api/notes/search?${qs({ q })}`)) as Promise<{ results: { path: string; title: string | null; snippet: string; kind?: 'pdf'; id?: number }[] }>,
   // tasks (records in library.db; a note shows one with a {{task:id}} line)
   tasks: () => request<TasksOverview>('GET', '/api/tasks'),
   getTask: (id: string) => request<{ task: Task & { refs: TaskRef[]; subtasks: Task[] } }>('GET', `/api/tasks/${id}`),

@@ -6,7 +6,7 @@ import { api, attachmentOpensOffline, fileUrl, type ApiError } from '../api.js';
 import { itemActions, itemSections } from '../extend.js';
 import { icon } from '../icons.js';
 import { OFFLINE_EVENT, offlineEnabled, pdfSaved } from '../offline.js';
-import { offlineMenuEntry } from '../offlineSync.js';
+import { folderOfflineEntry, offlineMenuEntry } from '../offlineSync.js';
 import { emit, fieldText, folderById, folderTree, itemTypeLabel, off, on, sortedItems, state, saveSort } from '../store.js';
 import type { Attachment, Item, ItemFieldValue, ItemNotes } from '../types.js';
 import { promptDialog, confirmDialog } from '../ui/dialog.js';
@@ -190,6 +190,7 @@ function foldersMenu(): void {
     { label: `Trash${state.counts.trash ? ` (${state.counts.trash})` : ''}`, icon: 'trash', checked: state.view === 'trash', run: () => go('trash') },
     folderTree().length ? { section: 'Folders' } : null,
     ...folderTree().map((f) => ({ label: `${'  '.repeat(f.depth)}${f.name}`, checked: state.view === `folder:${f.id}`, run: () => go(`folder:${f.id}`) })),
+    state.view.startsWith('folder:') ? folderOfflineEntry(Number(state.view.slice(7))) : null,
     state.sidebar.smart.length ? { section: 'Smart folders' } : null,
     ...state.sidebar.smart.map((s) => ({ label: s.name, checked: state.view === `smart:${s.id}`, run: () => go(`smart:${s.id}`) })),
     state.sidebar.tags.length ? { section: 'Show only papers tagged' } : null,

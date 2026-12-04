@@ -147,8 +147,14 @@ function offlineTask(d: TaskChanges & { id: string }): Task {
 /** A new task's id, chosen here so a task made offline keeps it (as the server makes them: backend/tasks/store.py). */
 export function newTaskId(): string {
   const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
-  const r = crypto.getRandomValues(new Uint32Array(8));
-  return chars[r[0] % 23] + [...r.slice(1)].map((n) => chars[n % chars.length]).join('');
+  // rejection sampling, as secrets.choice does on the server: a plain modulo favours some characters
+  const pick = (n: number): string => {
+    const limit = 2 ** 32 - (2 ** 32 % n);
+    const buf = new Uint32Array(1);
+    do crypto.getRandomValues(buf); while (buf[0] >= limit);
+    return chars[buf[0] % n];
+  };
+  return pick(23) + Array.from({ length: 7 }, () => pick(chars.length)).join('');
 }
 
 function changed(): void {
