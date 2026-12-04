@@ -14,6 +14,7 @@ WebKit stands in for Safari here: it runs the same engine, but not iPadOS itself
 
 import asyncio
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -361,7 +362,9 @@ async def main(devices):
 
 
 if __name__ == "__main__":
-    wanted = [a for a in sys.argv[1:] if a in ("android", "ipad")] or ["android", "ipad"]
+    # run.py names one browser (CI installs only that one): the Android phone runs on Chromium, the iPad on WebKit
+    by_browser = {"chromium": ["android"], "webkit": ["ipad"]}.get(os.environ.get("SYNAPSE_E2E_BROWSER", ""))
+    wanted = [a for a in sys.argv[1:] if a in ("android", "ipad")] or by_browser or ["android", "ipad"]
     guard(PORT)
     proc = subprocess.Popen([sys.executable, "-c", SERVER], cwd=APP)
     try:
