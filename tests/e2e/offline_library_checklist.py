@@ -115,8 +115,9 @@ class Tunnel(http.server.BaseHTTPRequestHandler):
         self.send_response(r.status_code)
         stream = "text/event-stream" in r.headers.get("Content-Type", "")
         for k, v in r.headers.items():
-            if k.lower() not in HOP and not (stream and k.lower() == "content-length"):
-                self.send_header(k, v)
+            if k.lower() in HOP or (stream and k.lower() == "content-length") or "\r" in k + v or "\n" in k + v:
+                continue  # a header that could split the answer is not passed on
+            self.send_header(k, v)
         if stream:
             self.send_header("Connection", "close")
         self.end_headers()
@@ -190,8 +191,7 @@ async def main():
         check(
             "the saved settings have no API keys",
             key is not None and key["settings"].get("semantic_scholar_api_key") == "",
-            str(key and key["settings"].get("semantic_scholar_api_key")),
-        )
+        )  # (the value itself is not printed)
         check("a paper's details are saved", f"/api/items/{alpha}" in saved)
 
         # A folder's PDFs, from the folder's menu.
