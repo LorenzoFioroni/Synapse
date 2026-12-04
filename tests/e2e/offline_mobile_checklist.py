@@ -87,7 +87,14 @@ async def until(fn, timeout=30.0):
 async def long_press(page, selector):
     """A finger held still on ``selector`` (ui/longpress.ts turns it into the context menu)."""
     await page.wait_for_timeout(400)  # a list that just repainted settles
-    await page.locator(selector).first.scroll_into_view_if_needed()
+    for attempt in range(5):  # the list may still repaint (its offline marks): the row is found again
+        try:
+            await page.locator(selector).first.scroll_into_view_if_needed(timeout=5000)
+            break
+        except Exception:
+            if attempt == 4:
+                raise
+            await page.wait_for_timeout(300)
     await page.eval_on_selector(
         selector,
         """el => { const r = el.getBoundingClientRect(), x = r.left + Math.min(40, r.width / 2), y = r.top + r.height / 2;
