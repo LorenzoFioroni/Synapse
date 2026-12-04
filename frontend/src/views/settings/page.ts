@@ -32,6 +32,7 @@ export const NAV_GROUPS: [string, NavEntry[]][] = [
   ['Data & access', [
     ['backups', 'Backups', 'restore', '#1f9d55'],
     ['devices', 'Devices', 'tablet', '#3a4352'],
+    ['offline', 'Offline Use', 'download', '#0f8b8d'],
     ['ai', 'AI Access', 'sparkle', '#b3202c'],
   ]],
   ['Extend', [
@@ -328,6 +329,35 @@ export function settingsHtml(s: Settings, meta: Partial<SettingsResponse>): stri
             <div class="s-desc" data-passkeys-desc>Loading…</div></div>
             <div class="s-control" data-passkey-control></div></div>
             <div class="backup-list" data-passkey-list></div></div>
+        </div></section>
+
+      <section class="settings-section" id="set-offline">${head('offline', 'Offline Use', 'Keep the app, your library and the PDFs and notes you choose on this device, so they open without a connection. This is a choice for each browser, and it is off until you turn it on.')}
+        <div class="card">
+          <div class="setting"><div class="s-text"><div class="s-title">Use Synapse offline on this device</div>
+            <div class="s-desc" data-offline-desc></div></div>
+            <div class="s-control"><label class="switch"><input type="checkbox" data-offline-switch aria-label="Use Synapse offline on this device"><span></span></label></div></div>
+          <div class="setting stack" data-offline-status hidden>
+            <div class="setting-line"><div class="s-text"><div class="s-title" data-offline-title></div>
+              <div class="s-desc" data-offline-detail></div></div>
+              <div class="s-control"><button class="btn" data-offline-sync>${icon('refresh')} Save Now</button></div></div>
+            <div class="progress" data-offline-progress hidden><div></div></div>
+          </div>
+          <div class="setting stack" data-offline-waiting-box hidden><div class="s-text"><div class="s-title">Not in Synapse yet</div>
+            <div class="s-desc">What you changed on this device that Synapse does not have yet. It is sent by itself once Synapse can be reached; what Synapse refused waits here for you to retry or discard.</div></div>
+            <div class="backup-list" data-offline-waiting></div></div>
+          <div class="setting stack"><div class="s-text"><div class="s-title">Choosing PDFs and notes</div>
+            <div class="s-desc">Open the menu of a paper or a PDF (right-click, a long press, or a PDF’s ⋯ menu on the phone), or of a note or folder in the notes list, and choose <b>Make Available Offline</b>;
+              select several to keep them all. A folder of the library has <b>Make Its PDFs Available Offline</b>, which also keeps the PDFs of papers added to it later.
+              <b>Remove Offline Copy</b> deletes the copy again. A small green dot shows what is kept. Locked notes are never kept.</div></div></div>
+          <div class="setting stack"><div class="s-text"><div class="s-title">Notes edited offline</div>
+            <div class="s-desc">Kept notes open and save offline, and so does a note that was open when the connection dropped. New notes can be created, and notes, folders and the notes’ PDFs renamed, moved and deleted.
+              Each offline save is a version (an amber dot marks a note with versions waiting). When Synapse answers again they go into the note’s history as edits by this device, at the time you made them,
+              merged with what changed meanwhile. When both changed the same lines you choose: Synapse’s version, yours, or fix it by hand between Git’s conflict markers.</div></div></div>
+          <div class="setting stack"><div class="s-text"><div class="s-title">While offline</div>
+            <div class="s-desc">Papers whose PDF is saved open as usual; the others are dimmed in the list, and say so when you open them.
+              Every folder, smart folder, tag and the Trash still open, and searching works on the papers’ details (not on the text of their PDFs or their abstracts).
+              Highlights and notes you add to a PDF, and changes to papers (their fields, tags and folders, moving them to the Trash and back), are kept and sent once Synapse answers again:
+              when a field was also changed in Synapse meanwhile you choose which to keep. Adding papers, and changing folders, tags and smart folders themselves, need a connection.</div></div></div>
         </div></section>
 
       <section class="settings-section" id="set-ai">${head('ai', 'AI Access', `Let AI apps on another computer (Claude Code, Codex, any MCP app) use the library over the network.

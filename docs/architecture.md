@@ -71,6 +71,7 @@ Two objects tie the backend together:
 | `companion/` | The companion's server side: `hub.py` (`Companions`, the in-memory rendezvous between the app's "Ask AI" and the program on the user's computer), `prompt.py` (the question the AI tool receives, built from a note or paper), `bundle.py` (the extension zip and the `synapse_companion.pyz` with build hashes), `store.py` (`Conversations`: the Ask AI conversations in `ai.db`). Its endpoints are in `api/companion.py`. See [companion](companion.md). | `ai.db` |
 | `config.py`, `settings.py` | Paths of the data folder, how the server was started (`--public-url`, `--container`, the local services of `--local-service`), and the user's preferences. | `settings.json` |
 | `changes.py` | The change feed that tells other windows and devices what changed. | none |
+| `replay.py` | Changes a device made while Synapse could not be reached, sent again later: when each was made, whether the user chose to keep theirs, and the 409 that asks them (see [offline use](offline.md)); plugins reach it as `backend.plugins.replay`. | none |
 | `backup/` | Local backup archives and restore (`__init__.py`, `restore.py`); Settings-managed rclone storage (`remote.py`, `rclone.py`), uploaded trust bundle validation (`certificates.py`), persistent upload retries (`delivery.py`). | `backups/`, `backup-remote/` |
 | `plugins/` | Plugin discovery, lifecycle, public permissions and integration registries. `catalog.py` discovers manifests/defaults; `files.py` coordinates storage writes. See [Plugins](plugins.md) and the ownership table below. | `plugins.json`, `plugin-data/`, `fields.db` |
 | `desktop/` | Running Synapse like a desktop program: opening its window (`window.py`), the open windows that keep a `--quit-when-closed` server running (`presence.py`), the desktop shortcut (`shortcut.py`). See [the app window](desktop.md). | none |
@@ -118,7 +119,7 @@ never from those above:
   online                                 (library, formats, pdf)
   formats · notes · pdf                  (library)
   library · backup · access              (base only)
-  config · settings · changes · desktop   base: no backend imports
+  config · settings · changes · replay · desktop   base: no backend imports
 ```
 
 `tests/test_layers.py` checks this. When a change needs an import against the layers, the code

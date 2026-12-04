@@ -1,6 +1,6 @@
 """UI changes select relevant real checklists; unknown areas must not silently lose coverage."""
 
-from tools.browser_scope import PORTABLE, ROOT, matrix, select
+from tools.browser_scope import PORTABLE, ROOT, WEBKIT, matrix, select
 
 KNOWN = {p.name.removesuffix("_checklist.py") for p in (ROOT / "tests/e2e").glob("*_checklist.py")}
 
@@ -56,8 +56,14 @@ def test_changed_checklists_and_multiple_areas_are_combined():
     assert names <= KNOWN
 
 
+def test_offline_mobile_runs_its_ipad_half_on_webkit():
+    rows = matrix(["frontend/src/offlineLibrary.ts"], KNOWN)["include"]
+    assert {"offline_mobile", "offline_library"} <= set(rows[0]["checklists"])
+    assert "offline_mobile" in rows[1]["checklists"]
+
+
 def test_nightly_and_manual_runs_keep_full_coverage():
     rows = matrix(None, KNOWN)["include"]
     assert set(rows[0]["checklists"]) == KNOWN
-    assert set(rows[1]["checklists"]) == PORTABLE
+    assert set(rows[1]["checklists"]) == WEBKIT
     assert [r["browser"] for r in matrix(None, KNOWN, "webkit")["include"]] == ["webkit"]

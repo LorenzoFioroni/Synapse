@@ -6,7 +6,7 @@ from functools import wraps
 
 from flask import jsonify, request
 
-from backend.plugins import Plugin
+from backend.plugins import Plugin, replay
 from backend.plugins import tasks as task_api
 
 
@@ -26,6 +26,13 @@ def register(plugin: Plugin) -> None:
     def _notes_changed() -> None:
         """A {{task:…}} line was written into or taken out of a note."""
         plugin.tasks.notes_changed(request.headers.get(task_api.CLIENT_HEADER))
+
+    def _alive(task_id) -> bool:
+        """The task exists and is not in the trash."""
+        try:
+            return not plugin.tasks.records.get(str(task_id)).get("deleted_at")
+        except task_api.TaskMissing:
+            return False
 
     def guarded(fn):
         @wraps(fn)
@@ -59,7 +66,13 @@ def register(plugin: Plugin) -> None:
     @plugin.route("/", methods=["POST"])
     @guarded
     def create():
-        out = plugin.tasks.create(body())
+        d = body()
+        try:
+            out = plugin.tasks.create(d)
+        except task_api.TaskExists:
+            if replay.replayed_at() is None:
+                raise
+            return jsonify(task=plugin.tasks.records.get(d["id"]))  # created offline, already sent once
         if out.get("ref"):
             _notes_changed()
         return jsonify(out), 201
@@ -72,6 +85,15 @@ def register(plugin: Plugin) -> None:
         d = body()
         store = plugin.tasks.records
         changed: list[dict] = []
+        base = d.pop("base", None)
+        clashes = {}
+        if replay.replayed_at() is not None and isinstance(base, dict) and not replay.forced():
+            # changed offline: fields changed here meanwhile (to something else) ask; the rest merge
+            clashes = store.offline_clashes(task_id, d, base)
+            d = {k: v for k, v in d.items() if k not in clashes}
+        if replay.replayed_at() is not None and d.get("parent_id") and not _alive(d["parent_id"]):
+            # moved offline under a task deleted meanwhile: it stays where it is
+            d = {k: v for k, v in d.items() if k not in ("parent_id", "before", "after")}
         if "parent_id" in d or "before" in d or "after" in d:
             changed.append(
                 store.move(task_id, parent_id=d.get("parent_id"), before=d.get("before"), after=d.get("after"))
@@ -81,6 +103,15 @@ def register(plugin: Plugin) -> None:
             changed.append(store.update(task_id, fields))
         if "status" in d:
             changed.extend(store.set_status(task_id, d["status"], with_subtasks=bool(d.get("with_subtasks"))))
+        if clashes:
+            names = {"title": "title", "body": "details", "due": "due date", "status": "done or not"}
+            title = store.get(task_id)["title"]
+            what = ", ".join(names[k] for k in clashes)
+            return replay.conflict(
+                f"“{title}” was also changed in Synapse while you were offline ({what}).",
+                retry={k: v["mine"] for k, v in clashes.items()},
+                fields=clashes,
+            )
         return jsonify(task=store.get(task_id), changed=changed)
 
     @plugin.route("/delete", methods=["POST"])
@@ -88,9 +119,14 @@ def register(plugin: Plugin) -> None:
     def delete():
         d = body()
         ids = [str(i) for i in (d.get("ids") or ([d["id"]] if d.get("id") else []))]
+        batch = d.get("batch") if isinstance(d.get("batch"), str) else None
+        if replay.replayed_at() is not None:
+            ids = [i for i in ids if _alive(i)]  # deleted offline, and meanwhile here: done already
+            if not ids:
+                return jsonify(batch=batch, ids=[])
         if not ids:
             return error("No tasks given.")
-        return jsonify(plugin.tasks.records.delete(ids))
+        return jsonify(plugin.tasks.records.delete(ids, batch=batch))
 
     @plugin.route("/restore", methods=["POST"])
     @guarded

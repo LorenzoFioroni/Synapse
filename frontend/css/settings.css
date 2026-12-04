@@ -115,6 +115,7 @@
 .backup-row .b-what { color: var(--text-2); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .backup-row .b-where { flex: none; font-size: var(--fs-xs); color: var(--text-2); background: var(--bg-active); border-radius: 5px; padding: 1px 7px; }
 .backup-row .btn { flex: none; }
+.backup-row.offline-refused .b-what { color: var(--danger); }
 
 /* Backups → Remote storage: the connection form, as setting rows */
 .remote-card .setting .s-control .input, .remote-card .setting .s-control .select { width: 280px; }
