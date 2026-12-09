@@ -291,11 +291,20 @@ async def main():
                 return Math.abs(w.top - c.top); }""")
             num = await v3.text_content("#page-num-text")
             check("viewer opens at the requested page", top < 40 and num.strip().startswith("3"), (top, num))
+            # without page= it goes back to where it was last read (page 3 here: lastRead.ts)…
+            await v3.goto(f"{BASE}/viewer.html?file=/pdfs/{att3['url']}&paper_id={cui['id']}&title=x")
+            await v3.wait_for_selector('.page-wrapper[data-page-number="3"] canvas', timeout=15000)
+            await v3.wait_for_timeout(600)
+            num = await v3.text_content("#page-num-text")
+            check("without page= it reopens where it was last read", num.strip().startswith("3"), num)
+            # …and a PDF with no saved position stays at the top (the same address again counts as a
+            # reload, which keeps the tab's own position: forget that too)
+            await v3.evaluate("history.replaceState(null, ''); localStorage.removeItem('zc.viewer.lastRead')")
             await v3.goto(f"{BASE}/viewer.html?file=/pdfs/{att3['url']}&paper_id={cui['id']}&title=x")
             await v3.wait_for_selector('.page-wrapper[data-page-number="3"]', timeout=15000)  # laid out
             await v3.wait_for_selector('.page-wrapper[data-page-number="1"] canvas', timeout=15000)
             st = await v3.evaluate("document.getElementById('pdf-container').scrollTop")
-            check("without page= it stays at the top", st < 5, st)
+            check("without page= or a saved position it stays at the top", st < 5, st)
             check("no console errors", not errors, errors[:5])
             await b.close()
     finally:
