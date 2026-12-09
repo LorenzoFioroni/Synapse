@@ -14,6 +14,7 @@ import { icon } from '../icons.js';
 import { currentFolderId, emit, folderById, folderTotal, folderTree, on, saveOpenFolders, state } from '../store.js';
 import { promptDialog } from '../ui/dialog.js';
 import { PALETTE, colorName } from '../ui/colors.js';
+import { folderOfflineEntry } from '../offlineSync.js';
 import { openMenu } from '../ui/menu.js';
 import { toastError } from '../ui/toast.js';
 import type { Counts, Tag } from '../types.js';
@@ -271,6 +272,7 @@ function onContextMenu(e: MouseEvent): void {
       'sep',
       { label: 'Save Folder as Smart Folder…', icon: 'smartFolder', run: () => smartFolderDialog(null, { name: folder.name, query: `folder:"${folderPathString(folder.id)}"` }) },
       { label: 'Export Folder…', icon: 'export', run: async () => { A.setView(`folder:${folder.id}`); await A.loadItems(); openExport(state.items.map((i) => i.id)); } },
+      folderOfflineEntry(folder.id),
       'sep',
       { label: 'Delete Folder…', icon: 'trash', danger: true, run: () => A.deleteFolder(folder.id) },
     ], at);

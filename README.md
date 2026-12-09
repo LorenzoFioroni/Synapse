@@ -274,6 +274,22 @@ a passkey. Read the [Notes guide](docs/notes.md) for the note format,
 [Plugins](docs/plugins.md) for installation and permissions, and the
 [authoring guide](docs/plugin-authoring.md) to build a plugin.
 
+**Offline use** is off until you turn it on, per browser, in **Settings → Offline Use**. It then saves the
+app and your library on that device, so they open without a connection (an iPad on a train, a
+laptop when the server is away); PDFs are saved one by one with **Make Available Offline** in a
+paper's menu, and notes and folders the same way in the notes list. Offline, kept notes can be
+edited, created, renamed, moved and deleted, folders created, coloured, renamed, moved and deleted,
+PDFs added to the notes, renamed, moved and deleted, and tasks added, edited, moved and deleted (also
+from inside a note). Papers can be edited too (their fields, tags and folders, moving them to the
+Trash and back), every folder, smart folder and tag still opens, and searching works on the papers'
+details. It all goes into Synapse when it answers again, with the notes' offline edits merged into
+their history and a field changed on both sides asking which to keep; what Synapse refuses waits
+in Settings → Offline Use to retry or discard. A library folder's menu keeps all its PDFs offline,
+those added later too. Papers whose PDF is not saved, and notes not kept, are dimmed. It works the
+same on an Android phone and an iPad (a long press opens the menus), and behind Cloudflare Tunnel
+(a stopped server counts as offline). A device signed out in Settings → Devices loses its saved
+copy. See [Offline use](docs/offline.md).
+
 The [architecture map](docs/architecture.md) links each subsystem and explains where code goes.
 
 ## AI access (MCP)
