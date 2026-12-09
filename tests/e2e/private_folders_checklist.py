@@ -3,7 +3,9 @@ backend/library/private.py): Make Private… locks the folder and its paper leav
 the locked folder asks for the password, unlocking shows it, its PDF opens in a tab, locking
 from the sidebar closes that tab and goes back to the library, another window follows, Hide While
 Locked takes the folder out of the sidebar until Unlock Private Folders… in the command palette,
-Settings → Library has the private folders' settings, and the phone's folders menu offers to unlock.
+Settings → Library has the private folders' settings, the phone's folders menu offers to unlock, a
+notes folder made private hides its notes until unlocked, and offline use keeps nothing private
+(what it saved before the folder became private goes).
 
     python tests/e2e/private_folders_checklist.py      (SHOTS=/some/dir to save screenshots)
 
@@ -78,6 +80,18 @@ async def main():
                 files={"file": ("manuscript.pdf", fh, "application/pdf")},
             ).raise_for_status()
         folder = api("/api/folders", "POST", json={"name": "Reviews"})
+        # for the notes folder and offline steps
+        guest = api("/api/items", "POST", json={"title": "Wombat manuscript", "authors": "Guest, Gus"})
+        pdf2 = make_pdf(Path(DATA) / "wombat.pdf", "wombat")
+        with open(pdf2, "rb") as fh:
+            s.post(
+                f"{BASE}/api/items/{guest['id']}/attachments",
+                files={"file": ("wombat.pdf", fh, "application/pdf")},
+            ).raise_for_status()
+        reviews2 = api("/api/folders", "POST", json={"name": "Reviews 2"})
+        api("/api/items/folders", "POST", json={"ids": [guest["id"]], "add": [reviews2["id"]]})
+        api("/api/notes/folder", "POST", json={"path": "Referee"})
+        api("/api/notes/note", "POST", json={"path": "Referee/quokka.md", "text": "# Quokka report\n\nAccept.\n"})
         api("/api/items/folders", "POST", json={"ids": [secret["id"]], "add": [folder["id"]]})
         row = f'.side-item.folder[data-folder="{folder["id"]}"]'
 
@@ -195,9 +209,97 @@ async def main():
             fits = await phone.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
             check(
                 "on a phone the folders menu offers to unlock, without the hidden folder",
-                fits and await phone.locator('.menu-item:has-text("Reviews")').count() == 0,
+                fits
+                and not await phone.evaluate(
+                    "[...document.querySelectorAll('.menu-item')].some((m) => m.innerText.trim() === 'Reviews')"
+                ),
             )
             await phone_ctx.close()
+
+            # 7. a notes folder: Make Private… in the notes list; its notes go until unlocked
+            await page.click('[data-act="open-notes"]')
+            await page.wait_for_selector('.nt-row.folder[data-folder="Referee"]')
+            nrow = '.nt-row.folder[data-folder="Referee"]'
+            await page.click(nrow, button="right")
+            await page.click('.menu-item:has-text("Make Private")')
+            await page.click('.dialog button:has-text("Make Private")')
+            await page.wait_for_selector(f"{nrow}.locked")
+            check(
+                "Make Private… locks a notes folder and its notes leave the list",
+                await page.locator('.nt-row.note[data-path="Referee/quokka.md"]').count() == 0,
+            )
+            await page.click(nrow)
+            await page.fill(".dialog .note-locked input[type=password]", "hunter22")
+            await page.press(".dialog .note-locked input[type=password]", "Enter")
+            await page.wait_for_selector(f"{nrow}:not(.locked)")
+            await page.wait_for_selector('.nt-row.note[data-path="Referee/quokka.md"]')
+            await page.click('.nt-row.note[data-path="Referee/quokka.md"]')
+            await page.wait_for_selector('.tab.note.active, .tab.active[data-kind="note"]', timeout=5000)
+            await page.wait_for_selector('.notes-main :text("Accept.")', timeout=10000)
+            await shot(page, "notes-unlocked")
+            await page.click('.notes-tree-head [data-act="lock-private"]')
+            await page.wait_for_selector(f"{nrow}.locked")
+            await page.wait_for_function("!document.querySelector('.nt-row.note[data-path=\"Referee/quokka.md\"]')")
+            check(
+                "unlocking shows its notes; locking hides them and closes the open note",
+                "Quokka" not in await page.evaluate("document.querySelector('.tabs')?.innerText || ''"),
+            )
+
+            # 8. offline use keeps nothing private, and forgets what it saved before
+            off_ctx = await b.new_context(viewport={"width": 1400, "height": 900})
+            off = await off_ctx.new_page()
+            off.on("pageerror", lambda e: errors.append(str(e)))
+            await off.goto(BASE + "/")
+            await off.wait_for_selector(".row[data-id]")
+            await off.keyboard.press(f"{MOD}+,")
+            await off.click('.settings-nav [data-nav="offline"]')
+            await off.click("#set-offline .switch")
+            await off.wait_for_function(
+                "() => /App and library saved/.test(document.querySelector('[data-offline-title]')?.textContent || '')",
+                timeout=60000,
+            )
+            await off.keyboard.press("Escape")
+            other_row = f'.side-item.folder[data-folder="{reviews2["id"]}"]'
+            await off.click(other_row, button="right")
+            await off.click(".menu >> text=Make Its PDFs Available Offline")
+            await off.wait_for_selector(f'.row[data-id="{guest["id"]}"] .pdf-dot.offline-saved', timeout=20000)
+
+            async def saved_text():
+                return await off.evaluate(
+                    r"""async () => { const c = await caches.open('synapse-offline-v1'); const out = [];
+                    for (const r of await c.keys()) { const u = new URL(r.url);
+                      out.push(u.pathname + u.search);
+                      if (!/\.pdf$|\/pdfs\//.test(u.pathname)) out.push(await (await c.match(r)).text()); }
+                    return out.join('\n'); }"""
+                )
+
+            check("before: the paper is saved for offline use", "Wombat" in await saved_text())
+            # unlock on this device, then make its folder private: the copies saved before go at once
+            await off.keyboard.press(f"{MOD}+Shift+P")
+            await off.wait_for_selector(".palette")
+            await off.keyboard.type("Unlock Private")
+            await off.click(".palette-item:has(.p-title:text-is('Unlock Private Folders…'))")
+            await off.fill(".dialog .note-locked input[type=password]", "hunter22")
+            await off.press(".dialog .note-locked input[type=password]", "Enter")
+            await off.wait_for_selector(".side-item.folder.private:not(.locked)")
+            await off.click(other_row, button="right")
+            await off.click('.menu-item:has-text("Make Private")')
+            await off.click('.dialog button:has-text("Make Private")')
+            await off.wait_for_selector(f"{other_row}.private:not(.locked)")
+            await off.wait_for_timeout(500)
+            await off.evaluate("import('/js/offlineSync.js').then((m) => m.syncOffline())")
+            await off.wait_for_timeout(1000)
+            text = await saved_text()
+            check(
+                "unlocked, a private paper, its details and its PDF are not kept offline",
+                "Wombat" not in text and f"/api/items/{guest['id']}" not in text and "wombat.pdf" not in text,
+                text[:300],
+            )
+            check(
+                "nor are notes of a private notes folder",
+                "quokka" not in text.lower(),
+            )
+            await off_ctx.close()
             check("no JavaScript errors", not errors, str(errors[:3]))
             await b.close()
     finally:

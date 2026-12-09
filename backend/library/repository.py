@@ -89,6 +89,32 @@ class PaperRepository:
     def _hidden(self, c: sqlite3.Connection | None = None) -> set[str]:
         return self.private.hidden_ids(c) if self.private else set()
 
+    def _private(self, c: sqlite3.Connection) -> set[str]:
+        return self.private.item_ids(c) if self.private else set()
+
+    def item_private(self, paper_id: str) -> bool:
+        """Whether the item is private, whoever asks."""
+        if not self.private:
+            return False
+        with self.db.session() as c:
+            return paper_id in self._private(c)
+
+    def file_private(self, filename: str) -> bool:
+        """Whether the file in ``pdfs/`` belongs to a private item, whoever asks."""
+        if not self.private:
+            return False
+        with self.db.session() as c:
+            private = self._private(c)
+            return bool(private) and any(r[0] in private for r in self._file_owners(c, filename))
+
+    @staticmethod
+    def _file_owners(c: sqlite3.Connection, filename: str):
+        name = os.path.basename(filename)
+        return c.execute(
+            "SELECT paper_id FROM attachments WHERE url = ? OR url LIKE ? ESCAPE '\\'",
+            (name, "%/" + name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")),
+        )
+
     def visible(self, ids: builtins.list[str]) -> builtins.list[str]:
         """``ids`` without the items the code running now may not see (writes leave those alone)."""
         hidden = self._hidden()
@@ -111,7 +137,8 @@ class PaperRepository:
             # annotations are large and only needed by the viewer; folder_id is a legacy column
             skip = {"annotations", "folder_id", *leave_out}
             cols = ", ".join(r["name"] for r in c.execute("PRAGMA table_info(papers)") if r["name"] not in skip)
-            hidden = self._hidden(c)
+            private = self._private(c)
+            hidden = private if private and not self.private.may_see() else set()  # type: ignore[union-attr]
             papers = [dict(r) for r in c.execute(f"SELECT {cols} FROM papers WHERE {where}") if r["id"] not in hidden]
             atts: dict[str, list] = {}
             for r in c.execute("SELECT * FROM attachments ORDER BY id"):
@@ -124,15 +151,20 @@ class PaperRepository:
             p["attachments"] = atts.get(p["id"], [])
             p["tags"] = tags.get(p["id"], [])
             p["folder_ids"] = folders.get(p["id"], [])
+            if p["id"] in private:
+                p["private"] = True  # offline copies never keep it (docs/offline.md)
         return papers
 
     def get(self, paper_id: str) -> dict:
         with self.db.session() as c:
             row = c.execute("SELECT * FROM papers WHERE id = ?", (paper_id,)).fetchone()
-            if not row or paper_id in self._hidden(c):
+            private = paper_id in self._private(c)
+            if not row or (private and not self.private.may_see()):  # type: ignore[union-attr]
                 raise NotFound(paper_id)
             p = dict(row)
             p.pop("annotations", None)
+            if private:
+                p["private"] = True
             p["attachments"] = [
                 dict(r) for r in c.execute("SELECT * FROM attachments WHERE paper_id = ? ORDER BY id", (paper_id,))
             ]
@@ -482,16 +514,9 @@ class PaperRepository:
 
     def file_hidden(self, filename: str) -> bool:
         """Whether the file in ``pdfs/`` belongs to an item the code running now may not see."""
-        name = os.path.basename(filename)
         with self.db.session() as c:
             hidden = self._hidden(c)
-            if not hidden:
-                return False
-            rows = c.execute(
-                "SELECT paper_id FROM attachments WHERE url = ? OR url LIKE ? ESCAPE '\\'",
-                (name, "%/" + name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")),
-            )
-            return any(r[0] in hidden for r in rows)
+            return bool(hidden) and any(r[0] in hidden for r in self._file_owners(c, filename))
 
     def rename_attachment(self, att_id: int, name: str) -> dict:
         self.get_attachment(att_id)  # 404 when unknown or private

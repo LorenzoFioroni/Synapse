@@ -10,10 +10,11 @@ and what it links to is left out of every answer about other notes (backlinks, c
 graph, tags, the library search) unless the caller asks with ``include_locked``: renaming a key or
 moving a note still rewrites its links, but no listing shows them.
 
-The paper note of an item in a private folder (``backend/library/private.py``) is hidden from code
-that may not see the item: ``hidden_keys`` names their citation keys, and every listing leaves such
-notes out entirely, as if they did not exist (``hidden_note`` in SQL); ``include_locked`` callers
-still see them.
+The paper note of an item in a private folder (``backend/library/private.py``), and every note in a
+private notes folder, is hidden from code that may not see it: ``hidden_keys`` names the items'
+citation keys and ``hidden_folders`` the folders, and every listing leaves such notes out entirely,
+as if they did not exist (``hidden_note(path, paper)`` in SQL); ``include_locked`` callers still
+see them.
 """
 
 from __future__ import annotations
@@ -91,8 +92,10 @@ class NotesIndex:
         self.vault = vault
         self._lock = threading.RLock()
         self.revision = 0  # bumped on every change made through this object
-        # citation keys (casefolded) whose paper notes the code running now may not see
+        # citation keys (casefolded) whose paper notes the code running now may not see, and the
+        # private notes folders whose notes it may not see
         self.hidden_keys: Callable[[], set[str]] = set
+        self.hidden_folders: Callable[[], list[str]] = list
         self._init_schema()
 
     def signature(self) -> tuple:
@@ -116,16 +119,15 @@ class NotesIndex:
     def _connect(self) -> sqlite3.Connection:
         c = sqlite3.connect(self.db_path, timeout=15)
         c.row_factory = sqlite3.Row
-        hidden: list[set[str]] = []  # asked for once per connection, the first time a query needs it
+        hidden: list = []  # asked for once per connection, the first time a query needs it
 
-        def hidden_note(paper) -> bool:
-            if not paper:
-                return False
+        def hidden_note(path, paper) -> bool:
             if not hidden:
-                hidden.append(self.hidden_keys())
-            return str(paper).casefold() in hidden[0]
+                hidden.extend([self.hidden_keys(), tuple(f + "/" for f in self.hidden_folders())])
+            keys, folders = hidden
+            return bool(paper and str(paper).casefold() in keys) or bool(path and str(path).startswith(folders))
 
-        c.create_function("hidden_note", 1, hidden_note)
+        c.create_function("hidden_note", 2, hidden_note)
         return c
 
     @contextmanager
@@ -289,7 +291,7 @@ class NotesIndex:
     # ------------------------------------------------------------------ reading
     def note(self, path: str) -> dict | None:
         with self._session() as c:
-            row = c.execute("SELECT * FROM notes WHERE path = ? AND NOT hidden_note(paper)", (path,)).fetchone()
+            row = c.execute("SELECT * FROM notes WHERE path = ? AND NOT hidden_note(path, paper)", (path,)).fetchone()
             if not row:
                 return None
             d = dict(row)
@@ -307,7 +309,7 @@ class NotesIndex:
                 dict(r)
                 for r in c.execute(
                     "SELECT path, id, title, type, paper, author, created, updated, mtime, locked FROM notes "
-                    "WHERE NOT hidden_note(paper) ORDER BY path"
+                    "WHERE NOT hidden_note(path, paper) ORDER BY path"
                 )
             ]
             tags: dict[str, list[str]] = {}
@@ -375,7 +377,7 @@ class NotesIndex:
                 for r in c.execute(
                     f"SELECT l.*, n.title AS source_title FROM links l JOIN notes n ON n.path = l.path "
                     f"WHERE l.kind = 'pdf' AND l.target_norm IN ({q}) "
-                    f"AND (? OR (n.locked = 0 AND NOT hidden_note(n.paper))) ORDER BY l.path, l.line",
+                    f"AND (? OR (n.locked = 0 AND NOT hidden_note(n.path, n.paper))) ORDER BY l.path, l.line",
                     (*candidates, include_locked),
                 )
             ]
@@ -412,7 +414,7 @@ class NotesIndex:
                 for r in c.execute(
                     f"SELECT l.*, n.title AS source_title FROM links l JOIN notes n ON n.path = l.path "
                     f"WHERE l.kind IN ('note','embed') AND l.target_norm IN ({q}) AND l.path != ? "
-                    f"AND (? OR (n.locked = 0 AND NOT hidden_note(n.paper))) ORDER BY l.path, l.line",
+                    f"AND (? OR (n.locked = 0 AND NOT hidden_note(n.path, n.paper))) ORDER BY l.path, l.line",
                     (*candidates, path, include_locked),
                 )
             ]
@@ -427,7 +429,7 @@ class NotesIndex:
                 for r in c.execute(
                     "SELECT l.path, l.line, l.context, l.locator, l.page, n.title AS source_title, n.type, n.author "
                     "FROM links l JOIN notes n ON n.path = l.path WHERE l.kind = 'cite' AND l.target = ? "
-                    "AND (? OR (n.locked = 0 AND NOT hidden_note(n.paper))) ORDER BY n.path, l.line",
+                    "AND (? OR (n.locked = 0 AND NOT hidden_note(n.path, n.paper))) ORDER BY n.path, l.line",
                     (key, include_locked),
                 )
             ]
@@ -437,7 +439,7 @@ class NotesIndex:
             return [
                 dict(r)
                 for r in c.execute(
-                    "SELECT path, title, type, author, updated FROM notes WHERE paper = ? AND NOT hidden_note(paper) "
+                    "SELECT path, title, type, author, updated FROM notes WHERE paper = ? AND NOT hidden_note(path, paper) "
                     "ORDER BY path",
                     (key,),
                 )
@@ -450,12 +452,12 @@ class NotesIndex:
         with self._session() as c:
             for r in c.execute(
                 "SELECT n.paper, n.title, f.body FROM notes n JOIN notes_fts f ON f.path = n.path "
-                "WHERE n.paper IS NOT NULL AND NOT hidden_note(n.paper)"
+                "WHERE n.paper IS NOT NULL AND NOT hidden_note(n.path, n.paper)"
             ):
                 out.setdefault(r["paper"], []).append((r["title"] or "", r["body"] or ""))
             for r in c.execute(
                 "SELECT l.target, n.title, l.context FROM links l JOIN notes n ON n.path = l.path "
-                "WHERE l.kind = 'cite' AND n.locked = 0 AND NOT hidden_note(n.paper) "
+                "WHERE l.kind = 'cite' AND n.locked = 0 AND NOT hidden_note(n.path, n.paper) "
                 "AND (n.paper IS NULL OR n.paper != l.target)"
             ):
                 out.setdefault(r["target"], []).append((r["title"] or "", r["context"] or ""))
@@ -465,7 +467,7 @@ class NotesIndex:
         """citation key -> path of its paper note (the shortest path if there are several)."""
         with self._session() as c:
             rows = c.execute(
-                "SELECT paper, path FROM notes WHERE paper IS NOT NULL AND NOT hidden_note(paper) "
+                "SELECT paper, path FROM notes WHERE paper IS NOT NULL AND NOT hidden_note(path, paper) "
                 "ORDER BY length(path) DESC, path DESC"
             )
             return {r["paper"]: r["path"] for r in rows}
@@ -477,7 +479,7 @@ class NotesIndex:
         with self._session() as c:
             for r in c.execute(
                 "SELECT l.target AS key, COUNT(DISTINCT l.path) AS n FROM links l "
-                "JOIN notes n ON n.path = l.path WHERE l.kind = 'cite' AND n.locked = 0 AND NOT hidden_note(n.paper) "
+                "JOIN notes n ON n.path = l.path WHERE l.kind = 'cite' AND n.locked = 0 AND NOT hidden_note(n.path, n.paper) "
                 "AND (n.paper IS NULL OR n.paper != l.target) GROUP BY l.target"
             ):
                 out.setdefault(r["key"], {"paper": None, "citing": 0})["citing"] = r["n"]
@@ -492,7 +494,7 @@ class NotesIndex:
             else:
                 rows = c.execute(
                     "SELECT DISTINCT l.target FROM links l JOIN notes n ON n.path = l.path "
-                    "WHERE l.kind = 'cite' AND n.locked = 0 AND NOT hidden_note(n.paper) ORDER BY l.target"
+                    "WHERE l.kind = 'cite' AND n.locked = 0 AND NOT hidden_note(n.path, n.paper) ORDER BY l.target"
                 )
             return [r["target"] for r in rows]
 
@@ -501,12 +503,12 @@ class NotesIndex:
         [{"source": path, "kind": "note" | "cite" | "pdf", "target": resolved path or citation key}].
         [[links]] resolve exactly like ``resolve``; unresolved ones are left out."""
         with self._session() as c:
-            paths = [r["path"] for r in c.execute("SELECT path FROM notes WHERE NOT hidden_note(paper)")]
+            paths = [r["path"] for r in c.execute("SELECT path FROM notes WHERE NOT hidden_note(path, paper)")]
             rows = [
                 dict(r)
                 for r in c.execute(
                     "SELECT DISTINCT l.path, l.kind, l.target FROM links l JOIN notes n ON n.path = l.path "
-                    "WHERE l.kind IN ('note','embed','cite','pdf') AND n.locked = 0 AND NOT hidden_note(n.paper)"
+                    "WHERE l.kind IN ('note','embed','cite','pdf') AND n.locked = 0 AND NOT hidden_note(n.path, n.paper)"
                 )
             ]
             pdfs = [r["path"] for r in c.execute("SELECT path FROM files")]
@@ -550,7 +552,7 @@ class NotesIndex:
                     "SELECT l.target AS task, l.path, l.line, n.title AS note_title, n.locked, "
                     "CASE WHEN n.locked THEN NULL ELSE (SELECT h.text FROM headings h WHERE h.path = l.path "
                     " AND h.line <= l.line ORDER BY h.line DESC LIMIT 1) END AS heading "
-                    "FROM links l JOIN notes n ON n.path = l.path WHERE l.kind = 'task' AND NOT hidden_note(n.paper) "
+                    "FROM links l JOIN notes n ON n.path = l.path WHERE l.kind = 'task' AND NOT hidden_note(n.path, n.paper) "
                     "ORDER BY l.path, l.line"
                 )
             ]
@@ -577,7 +579,7 @@ class NotesIndex:
                     for r in c.execute(
                         "SELECT path, title, snippet(notes_fts, 2, char(1), char(2), '…', 12) AS snippet "
                         "FROM notes_fts WHERE notes_fts MATCH ? "
-                        "AND NOT hidden_note((SELECT paper FROM notes n WHERE n.path = notes_fts.path)) "
+                        "AND NOT hidden_note(notes_fts.path, (SELECT paper FROM notes n WHERE n.path = notes_fts.path)) "
                         "ORDER BY rank LIMIT ?",
                         (q, limit),
                     )

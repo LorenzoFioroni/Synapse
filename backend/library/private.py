@@ -53,6 +53,10 @@ WITH RECURSIVE closed(id) AS (
 P = ParamSpec("P")
 R = TypeVar("R")
 
+# On an answer that may hold private items: "1" (sw.js keeps no offline copy of it, and it gets
+# Cache-Control: no-store) or "0" (a file known not to be private). See create_app.
+HEADER = "X-Synapse-Private"
+
 MAX_GRANTS = 200  # unlocked devices kept at once (the oldest goes first)
 DEFAULT_TIMEOUT = 5 * 60
 
@@ -96,6 +100,12 @@ def restrict_process() -> None:
 def _device() -> str | None:
     s = _scope.get()
     return s if isinstance(s, str) else None
+
+
+def asking_device() -> bool:
+    """Whether a device's page is asking (not an AI app, a plugin or background work): only it is
+    told that a locked private folder exists."""
+    return _device() is not None
 
 
 @contextmanager
@@ -223,8 +233,10 @@ class PrivateFolders:
 
     def hidden_keys(self) -> set[str]:
         """Citation keys of the items hidden now (their paper notes are hidden with them)."""
-        if self.may_see():
-            return set()
+        return set() if self.may_see() else self.private_keys()
+
+    def private_keys(self) -> set[str]:
+        """Citation keys (casefolded) of every private item, whoever asks."""
         with self.db.session() as c:
             sql = (
                 _CLOSED + "SELECT DISTINCT p.citation_key FROM papers p JOIN paper_folders pf ON pf.paper_id = p.id "

@@ -203,6 +203,8 @@ export const api = {
   // private folders (backend/library/private.py): unlocked for this device; the rest is in privateWatch.ts
   setFolderPrivate: (id: number, makePrivate: boolean, hidden = false) =>
     request<PrivateStatus & { tree: Folder[] }>('PUT', `/api/folders/${id}/private`, { private: makePrivate, hidden }),
+  setNoteFolderPrivate: (path: string, makePrivate: boolean, hidden = false) =>
+    request<PrivateStatus>('PUT', '/api/notes/folder/private', { path, private: makePrivate, hidden }),
   unlockPrivate: (secret: { password: string } | { credential: Record<string, unknown> }) => request<PrivateStatus>('POST', '/api/private/unlock', secret),
   privateUnlockOptions: () => request<Record<string, any>>('POST', '/api/private/unlock/options'),
   /** Which of these PDF tabs (their file addresses) and notes this device just stopped seeing. */

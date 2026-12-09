@@ -77,7 +77,11 @@ class Services:
             history_dir=config.notes_history_dir,
             pdfs=self.note_pdfs,
         )
-        self.notes.hidden_keys = self.private.hidden_keys  # private papers' notes (library/private.py)
+        # private papers' notes and private notes folders (library/private.py)
+        self.notes.hidden_keys = self.private.hidden_keys
+        self.note_service.private = self.private
+        self.notes.hidden_folders = self.note_service.hidden_folders
+        self.note_pdfs.hidden = self.note_service.in_hidden_folder
         self.note_service.grants.timeout = lambda: 60 * int(self.settings.get("notes_lock_minutes") or 10)
         self.note_service.history.on_tick = self.sync_external_notes
         self.note_service.history.on_commit = lambda: self.changes.record({"history"})

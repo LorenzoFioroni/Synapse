@@ -73,6 +73,8 @@ class NotePdfs:
         self._lock = threading.RLock()
         # seconds a vanished PDF's row (and highlights) is kept, None for ever (the trash retention)
         self.retention: Callable[[], float | None] = lambda: None
+        # whether a PDF at this path is in a private notes folder the code running now may not see
+        self.hidden: Callable[[str], bool] = lambda path: False
         db.add_schema(apply_schema)
         with db.session() as c:
             apply_schema(c)
@@ -81,18 +83,18 @@ class NotePdfs:
     def get(self, pdf_id: int) -> dict | None:
         with self.db.session() as c:
             r = c.execute("SELECT * FROM note_pdfs WHERE id = ?", (pdf_id,)).fetchone()
-        return _info(r) if r else None
+        return _info(r) if r and not self.hidden(r["path"]) else None
 
     def by_path(self, rel: str) -> dict | None:
         with self.db.session() as c:
             r = c.execute("SELECT * FROM note_pdfs WHERE path = ? AND state = 'present'", (rel,)).fetchone()
-        return _info(r) if r else None
+        return _info(r) if r and not self.hidden(r["path"]) else None
 
     def listing(self) -> list[dict]:
         """The PDFs that are in the notes folders, for the notes tree."""
         with self.db.session() as c:
             rows = c.execute("SELECT * FROM note_pdfs WHERE state = 'present' ORDER BY path").fetchall()
-        return [_info(r) for r in rows]
+        return [_info(r) for r in rows if not self.hidden(r["path"])]
 
     def file_of(self, pdf_id: int):
         """The row and the file on disk of a PDF that is in the notes folders; None when it is not

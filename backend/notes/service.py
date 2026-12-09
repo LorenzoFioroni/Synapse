@@ -17,12 +17,14 @@ from datetime import datetime
 from pathlib import Path
 
 from ..library.agent import current_agent, current_device
+from ..library.private import PrivateError, PrivateFolders, asking_device
 from . import frontmatter, locks
 from .folder_colors import FolderColorError, FolderColors
 from .history import NoteHistory
 from .history.reading import MILESTONE_PREFIX
 from .index import NotesIndex
 from .locks import NoteLocked, UnlockGrants, is_locked_text
+from .private_folders import PrivateNotesFolders, inside
 from .rekey import Rekeyer
 from .relink import Relink, Relinker
 from .vault import (
@@ -149,6 +151,10 @@ class NotesService:
         )
         self.folder_colors = FolderColors(vault.root)  # colours given to notes folders
         self.grants = UnlockGrants(lambda: LOCK_TIMEOUT)  # which pages unlocked which locked notes (locks.py)
+        # private notes folders, and who may see them and private papers' notes (library/private.py;
+        # set by Services: None, everything is seen)
+        self.private_folders = PrivateNotesFolders(vault.root)
+        self.private: PrivateFolders | None = None
 
     # ------------------------------------------------------------------ citation keys
     def text_matcher(self) -> NoteTextMatcher:
@@ -245,9 +251,63 @@ class NotesService:
         except VaultError:
             return False
 
+    # ------------------------------------------------------------------ private folders
+    def _seen(self) -> bool:
+        return self.private is None or self.private.may_see()
+
+    def hidden_folders(self) -> list[str]:
+        """The private notes folders whose notes the code running now may not see."""
+        return [] if self._seen() else list(self.private_folders.all())
+
+    def in_hidden_folder(self, path: str) -> bool:
+        return any(inside(path, f) for f in self.hidden_folders())
+
+    def in_private(self, path: str, paper: str | None = None) -> bool:
+        """Whether ``path`` is private, whoever asks: in a private notes folder, or the paper note of
+        a private item (``paper``: its citation key, when known). Offline copies never keep it."""
+        if any(inside(path, f) for f in self.private_folders.all()):
+            return True
+        paper = paper if paper is not None else self.index.paper_of(path)
+        return bool(paper and self.private and paper.casefold() in self.private.private_keys())
+
+    def refuse_in_locked(self, path: str, what: str = "Unlock private folders to change things in them.") -> None:
+        """Adding to or changing a private notes folder needs the device to have unlocked."""
+        if self.in_hidden_folder(path):
+            raise PrivateError(what, 423)
+
+    def set_folder_private(self, path: str, private: bool, hidden: bool = False) -> None:
+        """Make a notes folder private (``hidden``: not listed while locked), or not private.
+        Changing one that is private needs the device to have unlocked."""
+        folder = self.vault.clean_rel(path, suffix=None)
+        if folder not in set(self.vault.folders()):
+            raise NoteMissing(folder)
+        if folder in self.private_folders.all() and not self._seen():
+            raise PrivateError("Unlock private folders to change this folder.", 423)
+        self.private_folders.set(folder, private=private, hidden=hidden)
+        self._changed()
+
+    def _shown_folders(self, folders: list[str]) -> tuple[list[str], dict[str, dict]]:
+        """The notes folders as the code running now may see them, and the private ones among
+        them: unlocked, ``{hidden}``; locked, ``{locked: True}`` (no subfolder, no hidden one; for
+        no one, an AI app or a plugin, not one private folder)."""
+        own = self.private_folders.all()
+        if not own:
+            return folders, {}
+        if self._seen():
+            return folders, {f: {"hidden": h} for f, h in own.items() if f in set(folders)}
+        device = asking_device()
+        shown = [
+            f
+            for f in folders
+            if not any(inside(f, p) and f != p for p in own) and not (f in own and (own[f] or not device))
+        ]
+        return shown, {f: {"locked": True} for f in shown if f in own}
+
     def _is_hidden(self, path: str, *texts: str | None) -> bool:
-        """Whether ``path`` (or one of its ``texts``) is the paper note of an item in a private
-        folder that the code running now may not see."""
+        """Whether ``path`` is in a private notes folder, or it (or one of its ``texts``) is the
+        paper note of an item in a private folder, that the code running now may not see."""
+        if self.in_hidden_folder(path):
+            return True
         keys = self.index.hidden_keys()
         if not keys:
             return False
@@ -313,14 +373,27 @@ class NotesService:
 
     # ------------------------------------------------------------------ reads
     def overview(self) -> dict:
-        folders = self.vault.folders()
+        folders, private = self._shown_folders(self.vault.folders())
         shown = set(folders)
         colors = {f: c for f, c in self.folder_colors.all().items() if f in shown}
+        notes = self.index.list()
+        pdfs = self.pdfs.listing() if self.pdfs else []
+        if self.private_folders.all() or (self.private and self._seen()):
+            # what is private is marked, so that offline copies never keep it (docs/offline.md)
+            keys = self.private.private_keys() if self.private else set()
+            own = list(self.private_folders.all())
+            for n in notes:
+                if (n.get("paper") or "").casefold() in keys or any(inside(n["path"], f) for f in own):
+                    n["private"] = True
+            for p in pdfs:
+                if any(inside(p["path"], f) for f in own):
+                    p["private"] = True
         return {
-            "notes": self.index.list(),
-            "pdfs": self.pdfs.listing() if self.pdfs else [],
+            "notes": notes,
+            "pdfs": pdfs,
             "folders": folders,
             "folder_colors": colors,
+            "private_folders": private,
             "stats": self.index.stats(),
         }
 
@@ -346,7 +419,8 @@ class NotesService:
         if info is None or info["hash"] != h:  # edited outside the app since the last sync
             self.index.update(path)
             info = self.index.note(path)
-        return {"path": path, "text": text, "hash": h, "info": info, **lock}
+        private = {"private": True} if self.in_private(path) else {}  # never kept offline
+        return {"path": path, "text": text, "hash": h, "info": info, **lock, **private}
 
     def links(self, path: str) -> dict:
         if is_pdf_path(path or ""):  # a PDF: the notes that link to it
@@ -430,6 +504,7 @@ class NotesService:
             path = self._unique_path(f"{folder.strip('/')}/{name}.md" if folder.strip("/") else f"{name}.md")
         content = frontmatter.set_fields(text if text is not None else body, meta)
         path = self.vault.clean_rel(path)
+        self.refuse_in_locked(path, "Unlock private folders to add notes to this folder.")
         with self.history.saving([path], device=current_device()):
             h = self.vault.write(path, content, expected_hash=None)
         self.index.update(path)
@@ -454,6 +529,8 @@ class NotesService:
         path = self.vault.clean_rel(path)
         if base_hash is not None or self.vault.exists(path):
             self.require_open(path, self._current_text(path), extend=True)
+        else:
+            self.refuse_in_locked(path, "Unlock private folders to add notes to this folder.")
         if by == "ai":
             agent = current_agent()
             with self.history.change(
@@ -633,7 +710,7 @@ class NotesService:
             return {**self.history.status(), "entries": [], "milestones": []}
         self.history.checkpoint()
         entries = self.history.log(limit=max(1, min(limit, 500)), skip=max(0, skip))
-        if self.index.hidden_keys():
+        if self.index.hidden_keys() or self.hidden_folders():
             # private papers' notes are left out of what each change touched, and a change only to
             # them is not listed (its subject names the note)
             shown = []
@@ -753,6 +830,8 @@ class NotesService:
         only notes are."""
         src = self.vault.clean_rel(path, suffix=PDF_SUFFIX)
         dst = self.vault.clean_rel(to, suffix=PDF_SUFFIX)
+        if self.in_hidden_folder(src):
+            raise NoteMissing(src)
         plan = self._link_plan({src: dst}) if src != dst else Relink({})
         # the history records the notes whose links were rewritten, never the PDF
         change = (
@@ -805,6 +884,7 @@ class NotesService:
         return {"path": dst, **fixed}
 
     def make_folder(self, path: str) -> dict:
+        self.refuse_in_locked(self.vault.clean_rel(path, suffix=None), "Unlock private folders to add folders to them.")
         return {"path": self.vault.make_folder(path)}
 
     def trash(self, path: str) -> dict:
@@ -822,12 +902,21 @@ class NotesService:
         return {"trash_id": tid, "path": path}
 
     def trash_many(self, paths: list[str], folders: list[str]) -> dict:
-        inside = [n for f in folders or [] for n in self._notes_in_quietly(f)]
-        notes = [self.vault.clean_rel(p) for p in paths or [] if not is_pdf_path(p or "")] + inside
-        if any(self._is_hidden(p) for p in notes):
-            from ..library.private import PrivateError
-
-            raise PrivateError("This holds notes of papers in private folders: unlock them first.", 423)
+        within = [n for f in folders or [] for n in self._notes_in_quietly(f)]
+        notes = [self.vault.clean_rel(p) for p in paths or [] if not is_pdf_path(p or "")] + within
+        hidden = self.hidden_folders()
+        if (
+            any(self._is_hidden(p) for p in notes)
+            or any(
+                self.in_hidden_folder(self.vault.clean_rel(p, suffix=PDF_SUFFIX)) for p in paths or [] if is_pdf_path(p)
+            )
+            or any(
+                inside(h, f) or inside(f, h)
+                for f in (self.vault.clean_rel(f, suffix=None) for f in folders or [])
+                for h in hidden
+            )
+        ):
+            raise PrivateError("This holds private notes: unlock private folders first.", 423)
         subject = f"Deleted {Path(notes[0]).stem}" if len(notes) == 1 else f"Deleted {len(notes)} notes"
         # a deletion of PDFs only changes no note: nothing for the history
         change = (
@@ -882,14 +971,16 @@ class NotesService:
     def move_folder(self, path: str, to: str) -> dict:
         src = self.vault.clean_rel(path, suffix=None)
         dst = self.vault.clean_rel(to, suffix=None)
-        inside = self.vault.notes_in(src)
+        if any(inside(src, h) or inside(h, src) for h in self.hidden_folders()):
+            raise PrivateError("Unlock private folders to move this folder.", 423)
+        notes = self.vault.notes_in(src)
         files = self.vault.pdfs_in(src)
-        plan = self._link_plan({n: dst + n[len(src) :] for n in [*inside, *files]}) if dst != src else Relink({})
+        plan = self._link_plan({n: dst + n[len(src) :] for n in [*notes, *files]}) if dst != src else Relink({})
         with self.history.change(
             kind="rename",
             subject=f"Moved the folder {src} to {to}",
             device=current_device(),
-            paths=[*inside, *plan.sources],
+            paths=[*notes, *plan.sources],
         ) as rec:
             moved = self.vault.move_folder(src, to)
             self.grants.moved(dict(moved))
@@ -897,6 +988,7 @@ class NotesService:
                 self.pdfs.moved(src, dst)
             self.history.legacy.moved(moved)
             self.folder_colors.moved(src, dst)
+            self.private_folders.moved(src, dst)
             for old, _ in moved:
                 self.index.remove(old)
             self.index.sync_files()
@@ -943,6 +1035,8 @@ class NotesService:
         if not self.pdfs:
             raise InvalidPath("PDFs are not kept here")
         folder = self.vault.clean_rel(folder, suffix=None) if (folder or "").strip("/ ") else ""
+        if folder:
+            self.refuse_in_locked(folder, "Unlock private folders to add PDFs to this folder.")
         raw = os.path.splitext(os.path.basename((filename or "").replace("\\", "/")))[0]
         # no invisible direction or format characters in a file name (U+202E would flip how ``x.pdf`` reads)
         raw = "".join(ch for ch in raw if unicodedata.category(ch) != "Cf")

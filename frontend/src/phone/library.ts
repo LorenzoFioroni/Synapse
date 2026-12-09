@@ -404,7 +404,7 @@ async function onItemClick(e: MouseEvent, it: Item, el: HTMLElement): Promise<vo
     const a = it.attachments?.find((x) => String(x.id) === attMenu.dataset.attMenu);
     if (a && !it.deleted_at) openMenu([
       { label: 'Rename…', icon: 'edit', run: () => renameAttachment(a) },
-      offlineMenuEntry([a]),
+      it.private ? null : offlineMenuEntry([a]),
       'sep',
       { label: 'Delete Attachment', icon: 'trash', danger: true, run: () => deleteAttachment(a) },
     ], attMenu);

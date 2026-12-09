@@ -32,6 +32,7 @@ import { readerScreen } from './reader.js';
 import { OFFLINE_EVENT, offlineEnabled, offlineNow } from '../offline.js';
 import { NOTES_EVENT, PLACES_EVENT, localNote, noteChosen, notePending } from '../offlineNotes.js';
 import { notesOfflineEntry } from '../offlineSync.js';
+import { unlockPrivateDialog } from '../views/privateFolders.js';
 import { offlineConflictDialog } from '../views/notes/offlineConflict.js';
 import { type Screen, back, push, selectTab } from './shell.js';
 import { chevron, navBar, navButton, openSheet, rootHeader, roundButton, settingsButton } from './ui.js';
@@ -111,7 +112,7 @@ export function notesScreen(): Screen {
         const pdf = t.closest<HTMLElement>('[data-pdf]');
         if (pdf?.dataset.pdfPath) { void pushPdf(pdf.dataset.pdfPath, '', null); return; }
         const f = t.closest<HTMLElement>('[data-folder]');
-        if (f) { push(folderScreen(f.dataset.folder!)); return; }
+        if (f) { openFolder(f.dataset.folder!); return; }
         const act = t.closest<HTMLElement>('[data-act]')?.dataset.act;
         if (act === 'new') void newNote();
         if (act === 'settings') void import('./main.js').then((m) => m.settingsMenu());
@@ -189,8 +190,15 @@ function pdfRow(p: NotePdf): string {
 function folderRow(f: string): string {
   const n = [...ws.overview.notes, ...(ws.overview.pdfs || [])].filter((x) => x.path.startsWith(`${f}/`)).length;
   const c = folderColor(f);
-  return `<button class="ph-folder-row" data-folder="${esc(f)}"><span class="ph-folder-icon"${c ? ` style="color:${esc(c)}"` : ''}>${icon('folder')}</span>
-    <span class="grow">${esc(f.split('/').pop()!)}</span><span class="ph-count">${n}</span>${chevron()}</button>`;
+  const locked = ws.overview.private_folders?.[f]?.locked;   // a private notes folder this device has not unlocked
+  return `<button class="ph-folder-row" data-folder="${esc(f)}"><span class="ph-folder-icon"${c ? ` style="color:${esc(c)}"` : ''}>${icon(locked ? 'lock' : 'folder')}</span>
+    <span class="grow">${esc(f.split('/').pop()!)}</span><span class="ph-count">${locked ? '' : n}</span>${chevron()}</button>`;
+}
+
+/** Open a notes folder; a private one this device has not unlocked asks to unlock first. */
+async function openFolder(f: string): Promise<void> {
+  if (ws.overview.private_folders?.[f]?.locked && !await unlockPrivateDialog()) return;
+  push(folderScreen(f));
 }
 
 function folderScreen(folder: string): Screen {
@@ -214,7 +222,7 @@ function folderScreen(folder: string): Screen {
         const n = t.closest<HTMLElement>('[data-note]');
         if (n) { push(noteScreen(n.dataset.note!)); return; }
         const f = t.closest<HTMLElement>('[data-folder]');
-        if (f) { push(folderScreen(f.dataset.folder!)); return; }
+        if (f) { openFolder(f.dataset.folder!); return; }
         const pdf = t.closest<HTMLElement>('[data-pdf-path]');
         if (pdf) { void pushPdf(pdf.dataset.pdfPath!, '', null); return; }
         if (t.closest('[data-act="new"]')) void newNote(folder);

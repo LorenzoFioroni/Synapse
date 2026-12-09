@@ -146,11 +146,12 @@ see the [README](../README.md); for code ownership, see the [architecture map](a
   graph, embeds, history and AI apps never show its text; the file stays plain Markdown on the
   server, so this protects against other devices and AI apps, not against access to the server.
   See [locked notes](notes.md#locked-notes).
-- **Private folders**: right-click a library folder → **Make Private…** (it needs the password for
-  locked notes, so there is always a way back in). Everything in it and its subfolders — the papers,
-  their PDFs, annotations, references and paper notes — is shown only on a device that unlocked
-  private folders with a passkey or that password (click the folder, or **Unlock Private Folders…**
-  in the command palette). See [private folders](#private-folders).
+- **Private folders**: right-click a library folder or a notes folder → **Make Private…** (it needs
+  the password for locked notes, so there is always a way back in). Everything in it and its
+  subfolders — papers, their PDFs, annotations, references and paper notes; notes and the notes
+  folder's PDFs — is shown only on a device that unlocked private folders with a passkey or that
+  password (click the folder, or **Unlock Private Folders…** in the command palette). See
+  [private folders](#private-folders).
 - **Notes history**: every version of your notes' text is kept, with who made it — you (and on
   which device), an AI app (with its name and summary) or another program — like Overleaf's
   history. **History** in a note's head (or **Versions…** in its details, or **History of This
@@ -424,6 +425,12 @@ the graph and the notes history. A tag only they have is not listed. A locked pr
 with a lock and no subfolders; **Hide While Locked** leaves it out of the sidebar too, so even its
 name is gone until you unlock.
 
+A **notes folder** can be private too (right-click it in the notes list → **Make Private…**): its
+notes, its PDFs and its subfolders are not listed, opened, searched, linked to (backlinks, the
+graph, task references) or shown in the notes history or the notes trash. The same unlock opens
+the library's private folders and the notes'. Which notes folders are private is kept in
+`.private.json` at the top of the notes folder; moving a private folder in the app keeps it private.
+
 - **Unlocking** is for the whole device (every window and tab of it), with a passkey or the
   password for locked notes (Settings → Notes). Click the folder, or use **Unlock Private
   Folders…** in the command palette (the only way to a hidden one); the lock button next to
@@ -435,8 +442,15 @@ name is gone until you unlock.
   Synapse locks every device. When they lock, the tabs of private papers' PDFs and notes close,
   and a PDF of one open in a browser tab of its own is replaced by a notice.
 - **Changing** a private folder (renaming, moving, deleting it, or making it not private) needs the
-  device to have unlocked; anyone can put papers into it. Deleting a private folder makes its papers
-  ordinary again.
+  device to have unlocked. Anyone can put papers into a private library folder or move notes into a
+  private notes folder; creating notes, folders or PDFs inside a locked one needs unlocking first.
+  Deleting a private library folder makes its papers ordinary again.
+- **Offline use** never keeps anything private: papers in private folders, their PDFs, private notes
+  and the notes folder's private PDFs are not saved on the device, and copies saved before a folder
+  became private are deleted at the next save (it runs when they lock or a folder is made private).
+  Every answer Synapse gives a device that has them unlocked carries `X-Synapse-Private: 1` and
+  `Cache-Control: no-store`, so neither the service worker nor the browser's cache keeps it (see
+  [offline use](offline.md)).
 - **AI apps and plugins** never see private papers or private folders, unlocked or not: the MCP
   server (over stdin and at `/mcp`), Ask AI, the companion and plugins (`plugin.library`, their
   background jobs) leave them out, and references are not fetched for them in the background.

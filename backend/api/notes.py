@@ -10,6 +10,8 @@ from ..access.note_password import PasswordError
 from ..access.passkeys import PasskeyError, relying_party
 from ..access.proxy import client_addr
 from ..changes import CLIENT_HEADER
+from ..library.private import HEADER as PRIVATE_HEADER
+from ..library.private import PrivateError
 from ..notes import service as notes_service
 from ..notes.history import GitError
 from ..notes.locks import NoteLocked
@@ -58,6 +60,8 @@ def guarded(fn):
             return jsonify(error=f"{e.path} was moved to {e.to}", moved_to=e.to), 404
         except VaultError as e:
             return error(message_of(e) if e.args else type(e).__name__, e.status)
+        except PrivateError as e:  # a private folder this device has not unlocked
+            return jsonify(error=str(e), private_locked=e.status == 423), e.status
         except ValueError as e:
             return failure(e)
 
@@ -163,8 +167,10 @@ def trash_note():
 @guarded
 def trashed_notes():
     """Deleted notes, with when they will be deleted for good (Settings → notes trash)."""
+    ns = svc().note_service
+    shown = [e for e in svc().vault.trashed() if not ns.in_hidden_folder(e["path"])]  # not private ones, locked
     return jsonify(
-        trash=svc().attachments.with_deletion_dates(svc().vault.trashed()),
+        trash=svc().attachments.with_deletion_dates(shown),
         retention=svc().settings.get("notes_trash_retention"),
     )
 
@@ -481,6 +487,8 @@ def note_pdf_file(pdf_id):
     )
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Cache-Control"] = "private, no-cache"  # the file can be replaced under the same number
+    # in a private notes folder: never kept offline or in the browser's cache
+    resp.headers[PRIVATE_HEADER] = "1" if svc().note_service.in_private(found[0]["path"]) else "0"
     return resp
 
 

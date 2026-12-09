@@ -13,6 +13,7 @@ from ..access.passkeys import PasskeyError, relying_party
 from ..access.proxy import client_addr
 from ..library.private import PrivateError
 from ..library.repository import NotFound
+from ..notes.vault import NoteMissing, VaultError
 from . import body, error, failure, svc
 
 bp = Blueprint("private", __name__, url_prefix="/api")
@@ -32,7 +33,9 @@ def _status() -> dict:
     return {
         "unlocked": left is not None,
         "unlocked_for": left,
-        "private_folders": len(s.private.folders()) if left is not None else None,
+        "private_folders": len(s.private.folders()) + len(s.note_service.private_folders.all())
+        if left is not None
+        else None,
         "minutes": s.settings.get("private_lock_minutes"),
         "lock_on_hide": bool(s.settings.get("private_lock_on_hide")),
         "password_set": s.note_password.is_set(),
@@ -61,6 +64,25 @@ def set_private(fid):
     except PrivateError as e:
         return jsonify(error=str(e), private_locked=True), e.status
     return jsonify(tree=s.folders.tree(), **_status())
+
+
+@bp.put("/notes/folder/private")
+def set_notes_folder_private():
+    """``{path, private, hidden}``: the same for a notes folder: its notes, PDFs and subfolders."""
+    d = body()
+    s = svc()
+    private = bool(d.get("private"))
+    if private and not s.note_password.is_set():
+        return error("Set a password for locked notes first (Settings → Notes): it unlocks private folders.", 409)
+    try:
+        s.note_service.set_folder_private(str(d.get("path") or ""), private, bool(d.get("hidden")))
+    except PrivateError as e:
+        return jsonify(error=str(e), private_locked=True), e.status
+    except NoteMissing:
+        return error("There is no such notes folder.", 404)
+    except VaultError as e:
+        return failure(e, 400)
+    return jsonify(_status())
 
 
 @bp.post("/private/unlock/options")

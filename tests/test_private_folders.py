@@ -257,3 +257,107 @@ def test_smart_folders_and_the_trash_leave_private_items_out(client, svc, lib):
     client.post("/api/trash/empty")
     unlock(client)
     assert [p["id"] for p in client.get("/api/items?view=trash").get_json()["items"]] == [lib["secret"]["id"]]
+
+
+# ---------------------------------------------------------------------- notes folders
+
+
+@pytest.fixture
+def notes(client, svc):
+    """A private notes folder "Reviews" (subfolder "Nature"), with a note and a PDF, and a public note."""
+    svc.note_password.set(PASSWORD)
+    for path in ("Reviews", "Reviews/Nature", "Public"):
+        assert client.post("/api/notes/folder", json={"path": path}).status_code == 201
+    svc.note_service.create(path="Reviews/Nature/report.md", title="Report", text="# Report\n\nZebracorn: reject.\n")
+    svc.note_service.create(path="Public/plain.md", title="Plain", text="# Plain\n\nSee [[report]].\n")
+    pdf = make_pdf(svc.config.pdf_dir / "tmp.pdf", "zebracorn manuscript")
+    with open(pdf, "rb") as fh:
+        added = client.post(
+            "/api/notes/pdf",
+            data={"folder": "Reviews", "file": (fh, "manuscript.pdf")},
+            content_type="multipart/form-data",
+        )
+    assert added.status_code == 201, added.get_json()
+    r = client.put("/api/notes/folder/private", json={"path": "Reviews", "private": True})
+    assert r.status_code == 200 and r.get_json()["unlocked"] is False
+    return {"pdf": added.get_json()["id"]}
+
+
+def test_a_private_notes_folder_shows_nothing_until_unlocked(client, svc, notes):
+    o = client.get("/api/notes").get_json()
+    assert o["private_folders"] == {"Reviews": {"locked": True}}
+    assert "Reviews/Nature" not in o["folders"] and "Reviews" in o["folders"]
+    assert [n["path"] for n in o["notes"]] == ["Public/plain.md"]
+    assert o["pdfs"] == []
+    assert "Zebracorn" not in json.dumps(o) and "report" not in json.dumps(o["notes"])
+    assert client.get("/api/notes/note?path=Reviews/Nature/report.md").status_code == 404
+    assert client.get("/api/notes/search?q=zebracorn").get_json()["results"] == []
+    assert client.get("/api/notes/links?path=Public/plain.md").get_json()["backlinks"] == []
+    assert client.get(f"/api/note-pdfs/{notes['pdf']}/file").status_code == 404
+    log = client.get("/api/notes/history/log").get_json()
+    assert all(not f["path"].startswith("Reviews/") for e in log["entries"] for f in e.get("files") or [])
+    # nothing can be added to it, or taken out of it, while locked
+    assert client.post("/api/notes/note", json={"path": "Reviews/new.md", "text": "x"}).status_code == 423
+    assert client.post("/api/notes/folder", json={"path": "Reviews/More"}).status_code == 423
+    assert client.post("/api/notes/trash", json={"folders": ["Reviews"]}).status_code == 423
+    assert client.post("/api/notes/folder/move", json={"path": "Reviews", "to": "Elsewhere"}).status_code == 423
+    assert client.put("/api/notes/folder/private", json={"path": "Reviews", "private": False}).status_code == 423
+    # unlocked: everything, marked private (never kept offline)
+    unlock(client)
+    o = client.get("/api/notes", headers={}).get_json()
+    assert o["private_folders"] == {"Reviews": {"hidden": False}}
+    assert {n["path"]: n.get("private") for n in o["notes"]} == {
+        "Public/plain.md": None,
+        "Reviews/Nature/report.md": True,
+    }
+    note = client.get("/api/notes/note?path=Reviews/Nature/report.md")
+    assert note.get_json()["private"] is True
+    assert note.headers["X-Synapse-Private"] == "1" and note.headers["Cache-Control"] == "no-store"
+    f = client.get(f"/api/note-pdfs/{notes['pdf']}/file")
+    assert f.status_code == 200 and f.headers["X-Synapse-Private"] == "1"
+
+
+def test_a_hidden_private_notes_folder_is_not_listed_and_moves_stay_private(client, svc, notes):
+    unlock(client)
+    assert (
+        client.put("/api/notes/folder/private", json={"path": "Reviews", "private": True, "hidden": True}).status_code
+        == 200
+    )
+    assert client.post("/api/notes/folder/move", json={"path": "Reviews", "to": "Work/Reviews"}).status_code == 200
+    client.post("/api/private/lock")
+    o = client.get("/api/notes").get_json()
+    assert not any(f.startswith("Work/Reviews") for f in o["folders"]) and o["private_folders"] == {}
+    assert client.get("/api/notes/note?path=Work/Reviews/Nature/report.md").status_code == 404
+
+
+def test_ai_apps_never_see_private_notes_folders(client, svc, notes, monkeypatch):
+    unlock(client)
+    monkeypatch.setitem(private._process, "restricted", True)
+    server = build_server(svc)
+    reply = server.handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "get_note", "arguments": {"path": "Reviews/Nature/report.md"}},
+        }
+    )
+    assert "Zebracorn" not in json.dumps(reply)
+    assert "Reviews" not in json.dumps(svc.note_service.overview()["folders"])  # not even its name
+
+
+def test_answers_with_private_items_are_never_kept(client, svc, lib):
+    # locked: nothing private in the answers, which may be kept offline
+    r = client.get("/api/items")
+    assert "X-Synapse-Private" not in r.headers
+    pdf = client.get("/pdfs/manuscript.pdf")
+    assert pdf.status_code == 404
+    unlock(client)
+    r = client.get("/api/items")
+    assert r.headers["X-Synapse-Private"] == "1" and r.headers["Cache-Control"] == "no-store"
+    secret = next(p for p in r.get_json()["items"] if p["id"] == lib["secret"]["id"])
+    assert secret["private"] is True
+    assert client.get(f"/api/items/{lib['secret']['id']}").get_json()["private"] is True
+    assert client.get("/pdfs/manuscript.pdf").headers["X-Synapse-Private"] == "1"
+    # the app's own files are kept as usual
+    assert "X-Synapse-Private" not in client.get("/api/offline/shell").headers

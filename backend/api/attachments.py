@@ -10,6 +10,7 @@ from werkzeug.security import safe_join
 from werkzeug.utils import secure_filename
 
 from .. import connector
+from ..library.private import HEADER as PRIVATE_HEADER
 from ..online import remote_pdf
 from ..online.http import BROWSER_UA
 from ..pdf.files import HEADER_WINDOW, file_is_pdf, looks_like_pdf
@@ -152,6 +153,8 @@ def serve_pdf(filename):
     else:
         resp = send_from_directory(folder, filename, mimetype="application/octet-stream", as_attachment=True)
     resp.headers["X-Content-Type-Options"] = "nosniff"
+    if svc().papers.file_private(filename):
+        resp.headers[PRIVATE_HEADER] = "1"  # never kept offline or in the browser's cache
     return resp
 
 
@@ -166,4 +169,6 @@ def remote_attachment(att_id):
         data = remote_pdf.fetch_pdf(att["url"], BROWSER_UA)
     except remote_pdf.RemoteError as e:
         return failure(e, e.status)
-    return Response(data, mimetype="application/pdf")
+    resp = Response(data, mimetype="application/pdf")
+    resp.headers[PRIVATE_HEADER] = "1" if svc().papers.item_private(att["paper_id"]) else "0"
+    return resp

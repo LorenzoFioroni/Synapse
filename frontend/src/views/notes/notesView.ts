@@ -6,6 +6,7 @@
 // the session to the UI. The other parts: workspace.ts (shared state), tree.ts and treeInput.ts
 // (the notes list), fileOps.ts (new, rename, move, trash), readView.ts (read mode and links),
 // sidePanel.ts (status, breadcrumbs, details), aiBar.ts (Claude's edits) and conflict.ts.
+import { lockPrivateNow } from '../../privateWatch.js';
 import { api, CLIENT_ID, openAttachment } from '../../api.js';
 import { icon } from '../../icons.js';
 import { navPush } from '../../nav.js';
@@ -66,6 +67,7 @@ export function initNotes(): void {
     <section class="notes-tree-pane" aria-label="Notes">
       <div class="notes-tree-head">
         <span class="title">Notes</span>
+        <button class="icon-btn" data-act="lock-private" title="Lock private folders" hidden>${icon('lock', 'icon-sm')}</button>
         <button class="icon-btn" data-act="new-note" title="New note (${modLabel}N)">${icon('plus')}</button>
         <button class="icon-btn" data-act="new-folder" title="New folder">${icon('folderPlus')}</button>
         <button class="icon-btn" data-act="graph" title="Graph of notes and papers (${modLabel}⇧G)">${icon('link')}</button>
@@ -804,6 +806,7 @@ function onClick(e: MouseEvent): void {
   if (act === 'mobile-list') { ws.root.classList.toggle('mobile-tree-open'); return; }
   if (act === 'new-note') { newNote(); return; }
   if (act === 'new-folder') { newFolder(folderOfSelection()); return; }
+  if (act === 'lock-private') { void lockPrivateNow(); return; }   // views/privateFolders.ts follows
   if (act === 'graph') { openNotesGraph(session ? `note:${session.path}` : null); return; }
   if (act === 'rename' && session) { renameNote(session.path); return; }
   if (act === 'export' && session) { exportMenu(session.path, actEl!); return; }
