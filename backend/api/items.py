@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from flask import Blueprint, jsonify, request
 
+from .. import replay
 from ..library import search as search_mod
-from ..library.fields import schema_payload, validate_create_fields
+from ..library.fields import FIELD_MAP, schema_payload, validate_create_fields
 from ..library.repository import NotFound
 from ..plugins import PluginError
 from . import body, error, failure, ids_from_body, svc
@@ -97,13 +98,16 @@ def list_items():
 
 def items_by_ids():
     """Just these items (lean), with counts and sidebar: what the browser needs after changing
-    a few items, instead of the whole list. Unknown ids come back in `missing`."""
+    a few items, instead of the whole list. Unknown ids come back in `missing`. With ``full=1``
+    the whole items, as ``GET /items/<id>`` gives them (a device saving them for offline use)."""
     s = svc()
     ids = [i for i in request.args.get("ids", "").split(",") if i][:500]
+    full = request.args.get("full") in ("1", "true")
     items, missing = [], []
     for i in ids:
         try:
-            items.append(lean(s.papers.get(i)))
+            p = s.papers.get(i)
+            items.append(p if full else lean(p))
         except NotFound:
             missing.append(i)
     return jsonify(items=s.plugins.fields.attach(items), missing=missing, counts=s.papers.counts(), sidebar=sidebar(s))
@@ -146,16 +150,50 @@ def get_item(item_id):
     return jsonify(s.plugins.fields.attach([s.papers.get(item_id)])[0])
 
 
+def _same(field: str, a, b) -> bool:
+    """Whether two values of ``field`` are the same to the user (tags and folders in any order)."""
+    if field == "tags":
+        return {search_mod.normalize(t) for t in a or []} == {search_mod.normalize(t) for t in b or []}
+    if field == "folder_ids":
+        return {int(f) for f in a or []} == {int(f) for f in b or []}
+    return str(a if a is not None else "").strip() == str(b if b is not None else "").strip()
+
+
+def offline_clashes(current: dict, changes: dict, base: dict) -> dict:
+    """For a change made offline (``base``: the values the device had): the fields changed here
+    meanwhile to something else, ``{field: {"mine", "theirs"}}``. The other fields merge."""
+    return {
+        k: {"mine": v, "theirs": current.get(k)}
+        for k, v in changes.items()
+        if k in base and not _same(k, current.get(k), base[k]) and not _same(k, current.get(k), v)
+    }
+
+
 @bp.patch("/items/<item_id>")
 def update_item(item_id):
     s = svc()
     data = body()
-    s.papers.get(item_id)
+    base = data.pop("_offline_base", None)
+    current = s.papers.get(item_id)
+    clashes = {}
+    if replay.replayed_at() is not None and isinstance(base, dict) and not replay.forced():
+        # changed offline (docs/offline.md): fields also changed here meanwhile ask; the rest merge
+        clashes = offline_clashes(current, data, base)
+        data = {k: v for k, v in data.items() if k not in clashes}
     if "tags" in data:
         s.tags.set_for_item(item_id, data.pop("tags") or [])
     if "folder_ids" in data:  # replaces the item's folder memberships
         s.folders.set_item_folders(item_id, data.pop("folder_ids") or [])
-    return jsonify(s.papers.update(item_id, data))
+    item = s.papers.update(item_id, data)
+    if clashes:
+        names = ", ".join(FIELD_MAP[k].label.lower() if k in FIELD_MAP else k.replace("_", " ") for k in clashes)
+        return replay.conflict(
+            f"“{item.get('title') or 'Untitled'}” was also changed in Synapse while you were offline ({names}).",
+            retry={k: v["mine"] for k, v in clashes.items()},
+            fields=clashes,
+            item=item,
+        )
+    return jsonify(item)
 
 
 @bp.post("/items/trash")

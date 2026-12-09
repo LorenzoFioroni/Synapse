@@ -11,6 +11,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PORTABLE = {"notes", "portable_touch", "passkey_ui"}
+# Run on WebKit too when chosen: offline_mobile's iPad half (its Android half runs on Chromium).
+WEBKIT = PORTABLE | {"offline_mobile"}
 GROUPS = [
     (
         ("frontend/src/views/settings/backups.ts", "frontend/src/views/settings/remote*.ts"),
@@ -43,6 +45,27 @@ GROUPS = [
         ("backend/access/*", "backend/api/devices.py", "backend/api/passkeys.py"),
         {"devices", "passkeys", "passkey_ui", "csp"},
     ),
+    (
+        (
+            "frontend/sw.js",
+            "frontend/src/offline*.ts",
+            "frontend/src/librarySearch.ts",
+            "frontend/src/views/settings/offline*.ts",
+        ),
+        {
+            "offline",
+            "offline_notes",
+            "offline_tasks",
+            "offline_places",
+            "offline_folders",
+            "offline_mobile",
+            "offline_library",
+        },
+    ),
+    (("plugins/tasks/frontend/taskData.ts", "plugins/tasks/server/routes.py"), {"offline_tasks", "offline_places"}),
+    (("frontend/src/phone/notes.ts",), {"offline_mobile"}),
+    (("frontend/src/views/notes/offlineConflict.ts", "backend/notes/history/recorder.py"), {"offline_notes"}),
+    (("frontend/src/views/notes/fileOps.ts",), {"offline_folders", "offline_places"}),
     (("plugins/autocompletion/*",), {"assist", "notes"}),
 ]
 
@@ -80,7 +103,7 @@ def matrix(paths: list[str] | None, known: set[str], browser: str = "both") -> d
     for name in ("chromium", "webkit"):
         if browser not in ("both", name):
             continue
-        names = chosen if name == "chromium" else chosen & PORTABLE
+        names = chosen if name == "chromium" else chosen & WEBKIT
         if names:
             rows.append({"browser": name, "checklists": sorted(names)})
     return {"include": rows}

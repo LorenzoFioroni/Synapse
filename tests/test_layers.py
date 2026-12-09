@@ -11,11 +11,12 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parent.parent / "backend"
 
 # What each package (or top-level module) of backend/ may import from the others.
-BASE = {"config", "settings", "changes"}
+BASE = {"config", "settings", "changes", "replay"}
 ALLOWED = {
     "config": set(),
     "settings": set(),
     "changes": set(),
+    "replay": set(),
     "library": BASE,
     "formats": BASE | {"library"},
     "notes": BASE | {"library"},
