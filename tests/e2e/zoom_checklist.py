@@ -62,6 +62,10 @@ def same(a, b, tol=0.01, x=True):
 
 
 async def open_at(page, url, start):
+    if page.url.startswith(BASE):
+        # each case starts at the top, not where the previous one left the PDF: forget the saved
+        # position and the tab's own (the same address again counts as a reload; lastRead.ts)
+        await page.evaluate("history.replaceState(null, ''); localStorage.removeItem('zc.viewer.lastRead')")
     await page.goto(url)
     await page.wait_for_selector('.page-wrapper[data-page-number="1"] canvas', timeout=15000)
     await page.wait_for_timeout(400)
