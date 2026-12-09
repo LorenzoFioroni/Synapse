@@ -1,5 +1,7 @@
 // Entry point: loads schema + settings, builds the views, wires the toolbar,
 // search, status bar and global keyboard shortcuts.
+import './offline.js';
+import './offlineSync.js';
 import * as A from './actions.js';
 import { api } from './api.js';
 import { icon } from './icons.js';
@@ -330,6 +332,8 @@ function initShortcuts() {
     if (tabShortcut(e)) { e.preventDefault(); return; }
     const target = e.target as HTMLElement;
     const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable || !!target.closest?.('.cm-editor');
+    // a switch keeps the focus after a click, but nothing is typed into it: Esc still closes Settings
+    const toggle = target.tagName === 'INPUT' && ['checkbox', 'radio'].includes((target as HTMLInputElement).type);
     const k = e.key.toLowerCase();
     if ((modKey(e) && e.shiftKey && k === 'p') || (e.key === 'F1' && !modKey(e))) { e.preventDefault(); if (settingsOpen()) closeSettings(); openPalette(); return; }
     if (pluginKey(e, typing)) { e.preventDefault(); return; }
@@ -363,7 +367,7 @@ function initShortcuts() {
       return;
     }
     if (modKey(e) && k === ',') { e.preventDefault(); if (settingsOpen()) closeSettings(); else openSettings(); return; }
-    if (settingsOpen()) { if (e.key === 'Escape' && !typing) closeSettings(); return; }
+    if (settingsOpen()) { if (e.key === 'Escape' && (!typing || toggle)) closeSettings(); return; }
     if (modKey(e) && k === 'n' && e.shiftKey) { e.preventDefault(); openIdentifier(); return; }
     if (modKey(e) && k === 'n') { e.preventDefault(); A.newItem(); return; }
     if (modKey(e) && k === 'i' && !typing) { e.preventDefault(); openImport(); return; }

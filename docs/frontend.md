@@ -445,7 +445,9 @@ figures (no DOM, unit-tested). See [notes](notes.md#galleries).
 
 **`viewer/`: the PDF viewer.** `viewer.ts` lays out the pages, draws those near the viewport and
 zooms. `links.ts` makes links clickable with hover previews and Back/Forward, using the pure
-helpers in `linkNav.ts`. `notesBridge.ts` is Quote to note and Snapshot to note, and finds a
+helpers in `linkNav.ts`; it also saves the reading position with `lastRead.ts` (per PDF, by attachment
+or notes-PDF number, in `localStorage` under `zc.viewer.lastRead`, the last 300 PDFs) and opens a PDF
+without `?page=` there, unless the reader scrolls first. `notesBridge.ts` is Quote to note and Snapshot to note, and finds a
 quote on the page with `locate.ts`. `selection.ts` paints the text selection itself, one even
 band per line (the browser's own colour overlaps and gaps word by word over pdf.js's text spans),
 and adds pdf.js's `endOfContent` block to each text layer. `annotations.ts` adds a layer per page, loads the records (of the attachment, or with `?npdf=` of a PDF kept in the notes folders: `ownerBase` in `model.ts`) and

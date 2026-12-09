@@ -2,9 +2,11 @@
 // (what to do with it, its abstract, the notes that cite it, its folders and tags, what plugins
 // add) and its details and references.
 import * as A from '../actions.js';
-import { api, type ApiError } from '../api.js';
+import { api, attachmentOpensOffline, fileUrl, type ApiError } from '../api.js';
 import { itemActions, itemSections } from '../extend.js';
 import { icon } from '../icons.js';
+import { OFFLINE_EVENT, offlineEnabled, pdfSaved } from '../offline.js';
+import { folderOfflineEntry, offlineMenuEntry } from '../offlineSync.js';
 import { emit, fieldText, folderById, folderTree, itemTypeLabel, off, on, sortedItems, state, saveSort } from '../store.js';
 import type { Attachment, Item, ItemFieldValue, ItemNotes } from '../types.js';
 import { promptDialog, confirmDialog } from '../ui/dialog.js';
@@ -41,8 +43,22 @@ function viewTitle(view: string): string {
   return 'Library';
 }
 
+/** Offline: none of a paper's PDFs is saved on this device (a paper with no PDF is just its record). */
+const missingOffline = (it: Item) => {
+  const pdfs = (it.attachments || []).filter((a) => a.type === 'pdf');
+  return pdfs.length > 0 && !pdfs.some((a) => attachmentOpensOffline(a));
+};
+
+// Going offline (or coming back) redraws the lists, so the papers that are not saved show as such.
+let marked = false;
+window.addEventListener(OFFLINE_EVENT, () => {
+  if (marked || offlineEnabled()) { marked = offlineEnabled(); if (document.body.classList.contains('phone')) emit('items'); }
+});
+
+const savedOffline = (it: Item) => offlineEnabled() && (it.attachments || []).some((a) => a.type === 'pdf' && pdfSaved(fileUrl(a)));
+
 const marksOf = (it: Item) => [
-  it.attachments?.length ? `<span class="ph-mark pdf" title="Has a PDF">${icon('pdf')}</span>` : '',
+  it.attachments?.length ? `<span class="ph-mark pdf${missingOffline(it) ? ' offline-missing' : savedOffline(it) ? ' offline-saved' : ''}" title="${missingOffline(it) ? 'Not saved for offline use' : savedOffline(it) ? 'Has a PDF, available offline' : 'Has a PDF'}">${icon('pdf')}</span>` : '',
   state.noteKeys[String(it.citation_key)] ? `<span class="ph-mark" title="In your notes">${icon('edit')}</span>` : '',
 ].join('');
 
@@ -180,6 +196,7 @@ function foldersMenu(): void {
     { label: `Trash${state.counts.trash ? ` (${state.counts.trash})` : ''}`, icon: 'trash', checked: state.view === 'trash', run: () => go('trash') },
     folderTree().length ? { section: 'Folders' } : null,
     ...folderTree().map((f) => ({ label: `${'  '.repeat(f.depth)}${f.name}`, icon: f.private ? (f.locked ? 'lock' : 'unlock') : undefined, checked: state.view === `folder:${f.id}`, run: () => (f.locked ? openLockedFolder(f.id) : go(`folder:${f.id}`)) })),
+    state.view.startsWith('folder:') ? folderOfflineEntry(Number(state.view.slice(7))) : null,
     privateStatus()?.unlocked ? { label: 'Lock Private Folders', icon: 'lock', run: lockPrivate } : { label: 'Unlock Private Folders…', icon: 'unlock', run: () => unlockPrivateDialog() },
     state.sidebar.smart.length ? { section: 'Smart folders' } : null,
     ...state.sidebar.smart.map((s) => ({ label: s.name, checked: state.view === `smart:${s.id}`, run: () => go(`smart:${s.id}`) })),
@@ -311,7 +328,7 @@ function itemHtml(it: Item): string {
         ? `<button class="ph-tag add" data-act="organize" aria-label="Add to a folder or tag">${icon('plus')}</button>`
         : `<button class="ph-tag add wide" data-act="organize">${icon('plus')}Add to a folder or tag</button>`}</div>
       ${(it.attachments || []).map((a) => `<div class="ph-attachment">
-        <button class="ph-link-row" data-att="${a.id}">${icon('pdf')}<span>${esc(a.name || 'PDF')}</span>${chevron()}</button>
+        <button class="ph-link-row${attachmentOpensOffline(a) ? '' : ' offline-missing'}" data-att="${a.id}">${icon('pdf')}<span>${esc(a.name || 'PDF')}</span>${chevron()}</button>
         ${it.deleted_at ? '' : navButton('more', `Actions for ${a.name || 'PDF'}`, `data-att-menu="${a.id}" aria-haspopup="menu"`)}
       </div>`).join('')}
       <button class="ph-link-row" data-act="refs">${icon('link')}<span>References and citations</span>${chevron()}</button>
@@ -387,6 +404,7 @@ async function onItemClick(e: MouseEvent, it: Item, el: HTMLElement): Promise<vo
     const a = it.attachments?.find((x) => String(x.id) === attMenu.dataset.attMenu);
     if (a && !it.deleted_at) openMenu([
       { label: 'Rename…', icon: 'edit', run: () => renameAttachment(a) },
+      offlineMenuEntry([a]),
       'sep',
       { label: 'Delete Attachment', icon: 'trash', danger: true, run: () => deleteAttachment(a) },
     ], attMenu);

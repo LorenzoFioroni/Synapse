@@ -6,6 +6,10 @@ import type {
   ItemFieldValue, NoteLocks, NoteLockState, Passkey, PrivateStatus, PasskeysOverview, PdfImport, PluginField, PluginInfo, PluginSource, PluginsOverview, RenamePlan, Schema, Settings, SettingsResponse, SmartFolder, Stats, Tag, Task,
   TaskChanges, TaskHistoryEntry, TaskRef, TasksOverview, UpdaterState, UpdateStatus, RemoteBackupSetup, RemoteBackupConfiguration, Backup,
 } from './types.js';
+import { deviceSignedOut, offlineNow, pdfSaved } from './offline.js';
+import { libraryOffline } from './offlineLibrary.js';
+import { localPdf, notesOffline } from './offlineNotes.js';
+import { toast } from './ui/toast.js';
 import { openNewWindow, openPageInNewWindow } from './windows.js';
 
 export class ApiError extends Error {
@@ -20,8 +24,8 @@ export const CLIENT_ID = (globalThis.crypto?.randomUUID?.() || `${Date.now().toS
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 /** A JSON request; resolves to the parsed answer (typed by the caller as T). */
-async function request<T = unknown>(method: Method, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  const headers: Record<string, string> = { 'X-Synapse-Client': CLIENT_ID };
+async function request<T = unknown>(method: Method, url: string, body?: unknown, signal?: AbortSignal, extra?: Record<string, string>): Promise<T> {
+  const headers: Record<string, string> = { 'X-Synapse-Client': CLIENT_ID, ...extra };
   const opts: RequestInit = { method, headers, signal };
   if (body instanceof FormData) opts.body = body;
   else if (body !== undefined) {
@@ -38,7 +42,9 @@ async function request<T = unknown>(method: Method, url: string, body?: unknown,
   let data: any = null;
   try { data = await res.json(); } catch { /* empty body */ }
   if (res.status === 401 && data && data.paired === false) {
-    // This device was signed out (Settings → Devices): the page itself now explains how to pair again.
+    // This device was signed out (Settings → Devices): its offline copy of the library goes, and the
+    // page itself now explains how to pair again.
+    deviceSignedOut();
     setTimeout(() => location.reload(), 1500);
   }
   if (!res.ok) throw new ApiError((data && data.error) || `Request failed (${res.status})`, res.status, data);
@@ -54,14 +60,29 @@ export const api = {
   stats: () => request<Stats>('GET', '/api/stats'),
 
   // lean: no abstracts or empty fields in the list (the item pane fetches the whole item)
-  listItems: ({ view, q, mode, tags }: { view: string; q?: string; mode?: string; tags?: string[] }) => request<ItemList>('GET', `/api/items?${qs({ view, q, mode, tags: tags && tags.join(','), lean: 1 })}`),
-  itemsByIds: (ids: string[]) => request<ItemsByIds>('GET', `/api/items?ids=${encodeURIComponent(ids.join(','))}`),   // [] → just counts and sidebar
-  getItem: (id: string) => request<Item>('GET', `/api/items/${id}`),
+  // the library's reads and its changes to papers go through offlineLibrary.ts: offline, they are
+  // worked out from the saved library, and changes wait there to be sent
+  listItems: ({ view, q, mode, tags }: { view: string; q?: string; mode?: string; tags?: string[] }) => libraryOffline.list({ view, q, mode, tags },
+    () => request<ItemList>('GET', `/api/items?${qs({ view, q, mode, tags: tags && tags.join(','), lean: 1 })}`)),
+  itemsByIds: (ids: string[]) => libraryOffline.byIds(ids, () => request<ItemsByIds>('GET', `/api/items?ids=${encodeURIComponent(ids.join(','))}`)),   // [] → just counts and sidebar
+  getItem: (id: string) => libraryOffline.item(id, () => request<Item>('GET', `/api/items/${id}`)),
   createItem: (data: Partial<Item> = {}) => request<Item>('POST', '/api/items', data),
   updatePluginItem: (pid: string, id: string, changes: Record<string, unknown>) => request<Item>('PATCH', `/api/plugin-host/${encodeURIComponent(pid)}/items/${encodeURIComponent(id)}`, changes),
-  updateItem: (id: string, data: Partial<Item>) => request<Item>('PATCH', `/api/items/${id}`, data),
-  trash: (ids: string[]) => request('POST', '/api/items/trash', { ids }),
-  restore: (ids: string[]) => request('POST', '/api/items/restore', { ids }),
+  updateItem: (id: string, data: Partial<Item>) => libraryOffline.update(id, data, () => request<Item>('PATCH', `/api/items/${id}`, data)),
+  trash: (ids: string[]) => libraryOffline.trash(ids, () => request('POST', '/api/items/trash', { ids })),
+  restore: (ids: string[]) => libraryOffline.restore(ids, () => request('POST', '/api/items/restore', { ids })),
+  /** What offlineSync.ts sends for the changes to papers made offline (and saves papers with), past offlineLibrary.ts. */
+  offlineLibraryOps: {
+    update: (id: string, changes: Record<string, unknown>, base: Record<string, unknown> | null, at: number) =>
+      request<Item>('PATCH', `/api/items/${id}`, base ? { ...changes, _offline_base: base } : changes, undefined,
+        { 'X-Synapse-Offline': String(at), ...(base ? {} : { 'X-Synapse-Offline-Force': '1' }) }),
+    tags: (ids: string[], add: string[], remove: string[], at: number) => request('POST', '/api/items/tags', { ids, add, remove }, undefined, { 'X-Synapse-Offline': String(at) }),
+    folders: (ids: string[], add: number[], remove: number[], at: number) => request('POST', '/api/items/folders', { ids, add, remove }, undefined, { 'X-Synapse-Offline': String(at) }),
+    trash: (ids: string[], at: number) => request('POST', '/api/items/trash', { ids }, undefined, { 'X-Synapse-Offline': String(at) }),
+    restore: (ids: string[], at: number) => request('POST', '/api/items/restore', { ids }, undefined, { 'X-Synapse-Offline': String(at) }),
+    /** Whole papers, as getItem gives them, to save for offline use. */
+    full: (ids: string[]) => request<ItemsByIds>('GET', `/api/items?ids=${encodeURIComponent(ids.join(','))}&full=1`),
+  },
   deleteForever: (ids: string[]) => request('POST', '/api/items/delete', { ids }),
   emptyTrash: () => request('POST', '/api/trash/empty'),
   regenerateCitekeys: (ids: string[]) => request<{ keys: Record<string, string> }>('POST', '/api/items/citekeys', { ids }),
@@ -109,9 +130,9 @@ export const api = {
     request<{ item: Item; duplicate: boolean }>('POST', '/api/outside/add', { paper, folder_id: folderId }),
   itemFields: (id: string) => request<{ fields: ItemFieldValue[] }>('GET', `/api/items/${encodeURIComponent(id)}/fields`),
   /** A plugin's own route (/api/plugins/<id><path>), for its frontend (plugins/host.ts). */
-  pluginRoute: <T = unknown>(id: string, method: Method, path: string, body?: unknown, query?: Record<string, unknown>, signal?: AbortSignal) => {
+  pluginRoute: <T = unknown>(id: string, method: Method, path: string, body?: unknown, query?: Record<string, unknown>, signal?: AbortSignal, headers?: Record<string, string>) => {
     const q = query ? qs(query) : '';
-    return request<T>(method, `/api/plugins/${encodeURIComponent(id)}${path.startsWith('/') ? path : `/${path}`}${q ? `?${q}` : ''}`, body, signal);
+    return request<T>(method, `/api/plugins/${encodeURIComponent(id)}${path.startsWith('/') ? path : `/${path}`}${q ? `?${q}` : ''}`, body, signal, headers);
   },
   enablePlugin: (id: string) => request<{ plugin: PluginInfo }>('POST', `/api/plugin-host/${encodeURIComponent(id)}/enable`),
   disablePlugin: (id: string) => request<{ plugin: PluginInfo }>('POST', `/api/plugin-host/${encodeURIComponent(id)}/disable`),
@@ -154,8 +175,8 @@ export const api = {
   createFolder: (name: string, parentId: number | null = null) => request<Folder>('POST', '/api/folders', { name, parent_id: parentId }),
   updateFolder: (id: number, data: { name?: string; parent_id?: number | null; position?: number }) => request('PATCH', `/api/folders/${id}`, data),
   deleteFolder: (id: number) => request('DELETE', `/api/folders/${id}`),
-  changeFolders: (ids: string[], add: number[] = [], remove: number[] = []) => request('POST', '/api/items/folders', { ids, add, remove }),
-  tagItems: (ids: string[], add: string[] = [], remove: string[] = []) => request('POST', '/api/items/tags', { ids, add, remove }),
+  changeFolders: (ids: string[], add: number[] = [], remove: number[] = []) => libraryOffline.folders(ids, add, remove, () => request('POST', '/api/items/folders', { ids, add, remove })),
+  tagItems: (ids: string[], add: string[] = [], remove: string[] = []) => libraryOffline.tags(ids, add, remove, () => request('POST', '/api/items/tags', { ids, add, remove })),
   updateTag: (id: number, data: { name?: string; color?: string | null }) => request<Tag>('PATCH', `/api/tags/${id}`, data),
   deleteTag: (id: number) => request('DELETE', `/api/tags/${id}`),
   createSmart: (name: string, query: string, mode: string) => request<SmartFolder>('POST', '/api/smart', { name, query, mode }),
@@ -164,11 +185,13 @@ export const api = {
   searchPreview: (q: string, mode: string) => request<{ count: number; sample: Pick<Item, 'id' | 'title' | 'year' | 'authors'>[] }>('GET', `/api/search/preview?${qs({ q, mode })}`),
 
   // notes (addressed by their path inside the notes folder)
-  notes: () => request<NotesListing>('GET', '/api/notes'),
-  getNote: (path: string) => request<NoteFile>('GET', `/api/notes/note?${qs({ path })}`),
+  // the note calls go through offlineNotes.ts: a note kept for offline use opens and saves there
+  // while Synapse cannot be reached
+  notes: () => notesOffline.listing(() => request<NotesListing>('GET', '/api/notes')),
+  getNote: (path: string) => notesOffline.get(path, () => request<NoteFile>('GET', `/api/notes/note?${qs({ path })}`)),
   /** The note, or only its hash when it still has ``hash`` (cheap enough to ask every few seconds). */
-  checkNote: (path: string, hash: string) =>
-    request<NoteFile | ({ path: string; hash: string; unchanged: true } & NoteLockState)>('GET', `/api/notes/note?${qs({ path, unless: hash })}`),
+  checkNote: (path: string, hash: string) => notesOffline.check(path, hash, () =>
+    request<NoteFile | ({ path: string; hash: string; unchanged: true } & NoteLockState)>('GET', `/api/notes/note?${qs({ path, unless: hash })}`)),
   // locked notes (backend/notes/locks.py): unlocked for this page only
   noteLocks: () => request<NoteLocks>('GET', '/api/notes/locks'),
   setNoteLockPassword: (password: string, current?: string) => request<{ password_set: boolean }>('PUT', '/api/notes/locks/password', { password, current }),
@@ -186,7 +209,7 @@ export const api = {
   privateGone: (pdfs: string[], notes: string[]) => request<{ pdfs: string[]; notes: string[] }>('POST', '/api/private/gone', { pdfs, notes }),
   /** The unlocked notes were used (clicked, typed in, scrolled): they stay open the whole timeout from now. */
   touchNotes: (paths: string[]) => request<{ unlocked_for: Record<string, number | null> }>('POST', '/api/notes/unlock/touch', { paths }),
-  createNote: (data: Record<string, unknown>) => request<Omit<NoteFile, 'info'>>('POST', '/api/notes/note', data),
+  createNote: (data: Record<string, unknown>) => notesOffline.create(data, () => request<Omit<NoteFile, 'info'>>('POST', '/api/notes/note', data)),
   noteHistory: (path: string, limit?: number) => request<NoteHistory>('GET', `/api/notes/history?${qs({ path, limit })}`),
   noteVersion: (id: string, path?: string, from?: string) => request<HistoryVersion>('GET', `/api/notes/history/version?${qs({ id, path, from })}`),
   historyStatus: () => request<HistoryStatus>('GET', '/api/notes/history/status'),
@@ -198,14 +221,33 @@ export const api = {
   renameMilestone: (id: string, label: string) => request<Milestone>('PUT', `/api/notes/history/milestones/${encodeURIComponent(id)}`, { label }),
   deleteMilestone: (id: string) => request('DELETE', `/api/notes/history/milestones/${encodeURIComponent(id)}`),
   restoreMilestone: (id: string) => request<{ restored: string[]; trashed: string[]; trash_id: string | null }>('POST', `/api/notes/history/milestones/${encodeURIComponent(id)}/restore`),
-  saveNote: (path: string, text: string, hash: string | null) => request<NoteSaved>('PUT', '/api/notes/note', { path, text, hash }),
+  saveNote: (path: string, text: string, hash: string | null) => notesOffline.save(path, text, hash, (h) => request<NoteSaved>('PUT', '/api/notes/note', { path, text, hash: h })),
+  /** Brings in a note's offline edits (offlineSync.ts; backend NotesService.apply_offline). */
+  applyOfflineNote: (path: string, baseHash: string | null, baseText: string | null, versions: { text: string; at: number }[]) =>
+    request<{ status: 'applied' | 'merged' | 'conflict' | 'deleted'; path: string; renamed_from?: string; hash?: string; text?: string; current?: string; base?: string; mine: string; merged?: string }>(
+      'POST', '/api/notes/offline', { path, base_hash: baseHash, base_text: baseText, versions }),
   recreateNote: (path: string, text: string) => request<NoteSaved>('PUT', '/api/notes/note', { path, text, create: true }),
-  moveNote: (path: string, to: string, hash?: string | null) => request<NoteMoved>('POST', '/api/notes/move', { path, to, hash }),
-  newNoteFolder: (path: string) => request<{ path: string }>('POST', '/api/notes/folder', { path }),
-  trashNotes: (paths: string[], folders: string[] = []) => request<{ trash_id: string; paths: string[]; pdfs: string[] }>('POST', '/api/notes/trash', { paths, folders }),
-  moveNoteFolder: (path: string, to: string) => request<NoteMoved>('POST', '/api/notes/folder/move', { path, to }),
-  setNoteFolderColor: (path: string, color: string | null) => request<{ folder_colors: Record<string, string> }>('PUT', '/api/notes/folder/color', { path, color }),
-  restoreNoteBatch: (trashId: string) => request<{ paths: string[]; pdfs: string[]; skipped: string[] }>('POST', '/api/notes/restore', { trash_id: trashId }),
+  // renaming, moving and deleting notes, PDFs and folders also work offline (offlineNotes.ts)
+  moveNote: (path: string, to: string, hash?: string | null) => notesOffline.move(path, to, () =>
+    request<NoteMoved>('POST', '/api/notes/move', { path, to, hash: hash?.startsWith('local:') ? undefined : hash })),
+  newNoteFolder: (path: string) => notesOffline.newFolder(path, () => request<{ path: string }>('POST', '/api/notes/folder', { path })),
+  trashNotes: (paths: string[], folders: string[] = []) => notesOffline.trash(paths, folders, () =>
+    request<{ trash_id: string; paths: string[]; pdfs: string[] }>('POST', '/api/notes/trash', { paths, folders })),
+  moveNoteFolder: (path: string, to: string) => notesOffline.moveFolder(path, to, () => request<NoteMoved>('POST', '/api/notes/folder/move', { path, to })),
+  /** What offlineSync.ts sends for the place changes made offline, past offlineNotes.ts. */
+  offlineNoteOps: {
+    listing: () => request<NotesListing>('GET', '/api/notes'),
+    move: (path: string, to: string) => request<NoteMoved>('POST', '/api/notes/move', { path, to }),
+    moveFolder: (path: string, to: string) => request<NoteMoved>('POST', '/api/notes/folder/move', { path, to }),
+    newFolder: (path: string) => request<{ path: string }>('POST', '/api/notes/folder', { path }),
+    folderColor: (path: string, color: string | null) => request('PUT', '/api/notes/folder/color', { path, color }),
+    addPdf: (file: Blob, path: string) => { const fd = new FormData(); fd.append('file', file, path.replace(/^.*\//, '')); fd.append('folder', path.replace(/\/?[^/]*$/, '')); return request<NotePdf>('POST', '/api/notes/pdf', fd); },
+    trash: (paths: string[], folders: string[]) => request<{ trash_id: string; paths: string[]; pdfs: string[] }>('POST', '/api/notes/trash', { paths, folders }),
+    /** Whether Synapse still has the note as ``hash`` (false: changed meanwhile). */
+    unchanged: (path: string, hash: string) => request<{ unchanged?: boolean }>('GET', `/api/notes/note?${qs({ path, unless: hash })}`).then((r) => !!r.unchanged),
+  },
+  setNoteFolderColor: (path: string, color: string | null) => notesOffline.folderColor(path, color, () => request<{ folder_colors: Record<string, string> }>('PUT', '/api/notes/folder/color', { path, color })),
+  restoreNoteBatch: (trashId: string) => notesOffline.restore(trashId, (id) => request<{ paths: string[]; pdfs: string[]; skipped: string[] }>('POST', '/api/notes/restore', { trash_id: id })),
   noteKeys: () => request<{ keys: NoteKeys }>('GET', '/api/notes/keys'),
   // reference lists (citation graph)
   itemReferences: (id: string) => request<ItemReferences>('GET', `/api/items/${id}/references`),
@@ -221,7 +263,7 @@ export const api = {
   itemNotes: (id: string) => request<ItemNotes>('GET', `/api/items/${id}/notes`),
   restoreNote: (trashId: string, path: string) => request('POST', '/api/notes/restore', { trash_id: trashId, path }),
   noteLinks: (path: string) => request<NoteLinks>('GET', `/api/notes/links?${qs({ path })}`),
-  searchNotes: (q: string) => request<{ results: { path: string; title: string | null; snippet: string; kind?: 'pdf'; id?: number }[] }>('GET', `/api/notes/search?${qs({ q })}`),
+  searchNotes: (q: string) => notesOffline.search(q, () => request<{ results: { path: string; title: string | null; snippet: string; kind?: 'pdf'; id?: number }[] }>('GET', `/api/notes/search?${qs({ q })}`)) as Promise<{ results: { path: string; title: string | null; snippet: string; kind?: 'pdf'; id?: number }[] }>,
   // tasks (records in library.db; a note shows one with a {{task:id}} line)
   tasks: () => request<TasksOverview>('GET', '/api/tasks'),
   getTask: (id: string) => request<{ task: Task & { refs: TaskRef[]; subtasks: Task[] } }>('GET', `/api/tasks/${id}`),
@@ -237,7 +279,7 @@ export const api = {
   taskHistory: (id: string) => request<{ history: TaskHistoryEntry[] }>('GET', `/api/tasks/${id}/history`),
   undoTaskChange: (historyId: number) => request<{ task: Task }>('POST', '/api/tasks/undo', { history_id: historyId }),
   rescanNotes: () => request<{ added: number; changed: number; removed: number }>('POST', '/api/notes/rescan'),
-  uploadNotePdf: (file: File, folder: string) => { const fd = new FormData(); fd.append('file', file); fd.append('folder', folder); return request<NotePdf>('POST', '/api/notes/pdf', fd); },
+  uploadNotePdf: (file: File, folder: string) => notesOffline.addPdf(file, folder, () => { const fd = new FormData(); fd.append('file', file); fd.append('folder', folder); return request<NotePdf>('POST', '/api/notes/pdf', fd); }),
   uploadNoteImage: (file: File) => { const fd = new FormData(); fd.append('file', file); return request<{ path: string; markdown: string }>('POST', '/api/notes/attachments', fd); },
 };
 
@@ -349,8 +391,14 @@ export function openPdfInNewWindow(item: Pick<Item, 'id' | 'title'>, att: Pick<A
   else openPageInNewWindow(url);
 }
 
+/** False while offline for a PDF that was never saved (Settings → Offline Use); links open as before. */
+export function attachmentOpensOffline(att: Pick<Attachment, 'id' | 'url'> & { type?: string }): boolean {
+  return !offlineNow() || (att.type !== undefined && att.type !== 'pdf') || pdfSaved(fileUrl(att));
+}
+
 /** Open a PDF in the viewer, reusing its tab when it has one (see above). */
 export function openAttachment(item: Pick<Item, 'id' | 'title'>, att: Pick<Attachment, 'id' | 'url'>, page?: number | null, at: ViewerSpot = {}, { newTab = false } = {}): void {
+  if (!attachmentOpensOffline(att)) { toast('This PDF is not saved on this device, so it cannot be opened offline.', { type: 'error' }); return; }
   if (openInApp(item, att, page, at, newTab)) return;
   const w = !newTab && viewerTab(att);
   if (w) return reuseTab(w, page, at);
@@ -358,7 +406,14 @@ export function openAttachment(item: Pick<Item, 'id' | 'title'>, att: Pick<Attac
   if (win) pdfTabs.set(fileUrl(att), win);
 }
 
+/** A PDF added offline, not yet in Synapse: the browser's own viewer shows it (Synapse's needs its number). */
+export function openLocalPdf(id: number): void {
+  const blob = localPdf(id);
+  if (blob) window.open(URL.createObjectURL(blob), '_blank', 'noopener');
+}
+
 /** Open a PDF kept in a notes folder in the viewer (an app tab, or a browser tab: see Settings → PDF Viewer). */
 export function openNotePdf(pdf: Pick<NotePdf, 'id' | 'path'>, page?: number | null, at: ViewerSpot = {}, opts: { newTab?: boolean } = {}): void {
+  if (pdf.id < 0) { openLocalPdf(pdf.id); return; }
   openAttachment({ id: '', title: pdf.path.split('/').pop()!.replace(/\.pdf$/i, '') }, notePdfAtt(pdf), page, at, opts);
 }

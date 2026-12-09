@@ -2,9 +2,11 @@
 // zooms (buttons, Ctrl/⌘+wheel, pinch) around the spot under the pointer, shows thumbnails and
 // switches the annotation tools. The add-ons in this folder (annotations, links, notesBridge)
 // hook in through window.zcViewer and the zc:pagecreated / zc:pagerendered events.
+import '../offline.js';
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask, TextLayer } from 'pdfjs-dist';
 import { startPresence } from '../presence.js';
 import { onPrivateChange, watchPrivate } from '../privateWatch.js';
+import { startPosition } from './lastRead.js';
 import { initPdfSearch } from './search.js';
 
 /** A page's box in the viewer; pdf.js's page object is kept on it. */
@@ -588,8 +590,9 @@ function initPdf(pdfUrl: string): void {
     }
     layoutPage(firstPage);
     pageNumText.textContent = `1 / ${doc.numPages}`;
-    // draw page 1 before asking the PDF worker about the other pages (it does one thing at a time)
-    if (!new URLSearchParams(location.search).get('page')) {
+    // draw page 1 before asking the PDF worker about the other pages (it does one thing at a time),
+    // unless the viewer opens at another page (?page=…, or where it was last read: links.ts)
+    if (!new URLSearchParams(location.search).get('page') && !startPosition()) {
       wanted.add(1);
       await pump();
     }
@@ -606,6 +609,8 @@ function initPdf(pdfUrl: string): void {
   // The image decoders (JPEG 2000, JBIG2, colour profiles) and the standard fonts are served from
   // vendor/, so PDFs render the same offline.
   const base = new URL('vendor/pdfjs/', document.baseURI).href;
+  // Large files load in parts (ranges); a PDF saved for offline use answers them from its saved
+  // copy (sw.js), so the viewer needs no setting for that.
   pdfjsLib.getDocument({ url: pdfUrl, wasmUrl: base + 'wasm/', iccUrl: base + 'iccs/',
     standardFontDataUrl: base + 'standard_fonts/' }).promise.then(async function(pdfDoc_) {
     pdfDoc = pdfDoc_;
