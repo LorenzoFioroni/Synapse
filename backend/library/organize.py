@@ -14,6 +14,7 @@ import re
 import sqlite3
 
 from .db import Database, utcnow
+from .private import PrivateFolders
 from .repository import NotFound
 from .search import MODES
 
@@ -89,19 +90,27 @@ def _touch(c: sqlite3.Connection, paper_ids) -> None:
 
 # =================================================================== folders
 class FolderRepository:
-    def __init__(self, db: Database):
+    def __init__(self, db: Database, private: PrivateFolders | None = None):
         self.db = db
+        self.private = private  # private folders (library/private.py): what tree() shows
 
     def tree(self) -> builtins.list[dict]:
-        """Flat list of folders with parent ids and direct item counts (non-trashed)."""
+        """Flat list of folders with parent ids and direct item counts (non-trashed), as the code
+        running now may see them (private folders: see library/private.py)."""
+        rows = self._rows()
+        return self.private.shown_tree(rows) if self.private else rows
+
+    def _rows(self) -> builtins.list[dict]:
+        """Every folder, with counts of the items the code running now may see."""
         with self.db.session() as c:
-            counts = {
-                r[0]: r[1]
-                for r in c.execute(
-                    "SELECT pf.folder_id, COUNT(*) FROM paper_folders pf JOIN papers p ON p.id = pf.paper_id "
-                    "WHERE p.deleted_at IS NULL GROUP BY pf.folder_id"
-                )
-            }
+            hidden = self.private.hidden_ids(c) if self.private else set()
+            counts: dict[int, int] = {}
+            for fid, pid in c.execute(
+                "SELECT pf.folder_id, pf.paper_id FROM paper_folders pf JOIN papers p ON p.id = pf.paper_id "
+                "WHERE p.deleted_at IS NULL"
+            ):
+                if pid not in hidden:
+                    counts[fid] = counts.get(fid, 0) + 1
             rows = [
                 dict(r)
                 for r in c.execute(
@@ -112,6 +121,11 @@ class FolderRepository:
             r["count"] = counts.get(r["id"], 0)
         return rows
 
+    def _require_open(self, folder_ids) -> None:
+        """Changing a private folder, or a folder inside one, needs the device to have unlocked."""
+        if self.private and not self.private.may_see() and set(folder_ids) & self.private.closed_folders():
+            self.private.require_unlocked("Unlock private folders to change this folder.")
+
     def get(self, folder_id: int) -> dict:
         with self.db.session() as c:
             row = c.execute("SELECT * FROM folders WHERE id = ?", (folder_id,)).fetchone()
@@ -120,7 +134,7 @@ class FolderRepository:
         return dict(row)
 
     def descendants(self, folder_id: int, include_self: bool = True) -> set[int]:
-        rows = self.tree()
+        rows = self._rows()
         children: dict[int | None, list[int]] = {}
         for r in rows:
             children.setdefault(r["parent_id"], []).append(r["id"])
@@ -136,10 +150,10 @@ class FolderRepository:
         return out
 
     def paths(self) -> dict[int, list[str]]:
-        """folder id -> names from the root down to that folder."""
-        rows = {r["id"]: r for r in self.tree()}
+        """folder id -> names from the root down to that folder (the folders tree() shows)."""
+        rows = {r["id"]: r for r in self._rows()}
         out = {}
-        for fid in rows:
+        for fid in [r["id"] for r in self.tree()] if self.private else rows:
             names, cur, guard = [], fid, 0
             while cur in rows and guard < 100:
                 names.append(rows[cur]["name"])
@@ -172,6 +186,7 @@ class FolderRepository:
 
     def update(self, folder_id: int, *, name: str | None = None, parent_id="__keep__") -> dict:
         cur = self.get(folder_id)
+        self._require_open([folder_id])
         new_parent = cur["parent_id"] if parent_id == "__keep__" else parent_id
         new_name = _clean_name(name, "Folder") if name is not None else cur["name"]
         if new_parent is not None:
@@ -187,12 +202,15 @@ class FolderRepository:
         """Delete a folder and its subfolders. Their items stay in the library (and in any
         other folders); returns how many items ended up in no folder at all."""
         ids = list(self.descendants(folder_id))
+        self._require_open(ids)
         marks = ",".join("?" * len(ids))
         with self.db.session() as c:
             members = {r[0] for r in c.execute(f"SELECT paper_id FROM paper_folders WHERE folder_id IN ({marks})", ids)}
             c.execute(f"DELETE FROM paper_folders WHERE folder_id IN ({marks})", ids)
             c.execute(f"DELETE FROM folders WHERE id IN ({marks})", ids)
             still = {r[0] for r in c.execute("SELECT DISTINCT paper_id FROM paper_folders")}
+        if self.private:
+            self.private.forget(ids)
         return len(members - still)
 
     def _check_folders(self, folder_ids) -> builtins.list[int]:
@@ -233,20 +251,35 @@ class FolderRepository:
 
 # ====================================================================== tags
 class TagRepository:
-    def __init__(self, db: Database):
+    def __init__(self, db: Database, private: PrivateFolders | None = None):
         self.db = db
+        self.private = private
 
     def list(self) -> builtins.list[dict]:
+        """Tags with the number of items (not in the Trash) that have them. While private items are
+        hidden they are not counted, and a tag only they have is not listed."""
         with self.db.session() as c:
-            return [
-                dict(r)
-                for r in c.execute(
-                    "SELECT t.id, t.name, t.color, COUNT(p.id) AS count FROM tags t "
-                    "LEFT JOIN paper_tags pt ON pt.tag_id = t.id "
-                    "LEFT JOIN papers p ON p.id = pt.paper_id AND p.deleted_at IS NULL "
-                    "GROUP BY t.id ORDER BY t.name COLLATE NOCASE"
-                )
-            ]
+            hidden = self.private.hidden_ids(c) if self.private else set()
+            if not hidden:
+                return [
+                    dict(r)
+                    for r in c.execute(
+                        "SELECT t.id, t.name, t.color, COUNT(p.id) AS count FROM tags t "
+                        "LEFT JOIN paper_tags pt ON pt.tag_id = t.id "
+                        "LEFT JOIN papers p ON p.id = pt.paper_id AND p.deleted_at IS NULL "
+                        "GROUP BY t.id ORDER BY t.name COLLATE NOCASE"
+                    )
+                ]
+            tags = [dict(r) for r in c.execute("SELECT id, name, color FROM tags ORDER BY name COLLATE NOCASE")]
+            used: dict[int, int] = {}
+            shown: dict[int, int] = {}
+            for tid, pid, live in c.execute(
+                "SELECT pt.tag_id, pt.paper_id, p.deleted_at IS NULL FROM paper_tags pt JOIN papers p ON p.id = pt.paper_id"
+            ):
+                used[tid] = used.get(tid, 0) + 1
+                if pid not in hidden:
+                    shown[tid] = shown.get(tid, 0) + (1 if live else 0)
+        return [{**t, "count": shown.get(t["id"], 0)} for t in tags if t["id"] in shown or not used.get(t["id"])]
 
     def get(self, tag_id: int) -> dict:
         with self.db.session() as c:

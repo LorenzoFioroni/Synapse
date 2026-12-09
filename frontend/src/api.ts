@@ -3,7 +3,7 @@
 import type {
   AccessToken, AccessTokensOverview, Attachment, BackupStatus, ChangeFeed, CiteEntry, DevicesOverview, FindPdfResult, Folder, Format, HistoryDiff, HistoryLog, HistoryStatus, HistoryVersion, ImportEntry, ImportPreview, Item, RenamedKey,
   ItemList, ItemNotes, ItemReferences, ItemsByIds, MetadataLookup, Milestone, NoteAttachments, NoteFile, NoteHistory, NoteKeys, NoteLinks, NoteMoved, NotePdf, NoteSaved, NotesListing, Pairing,
-  ItemFieldValue, NoteLocks, NoteLockState, Passkey, PasskeysOverview, PdfImport, PluginField, PluginInfo, PluginSource, PluginsOverview, RenamePlan, Schema, Settings, SettingsResponse, SmartFolder, Stats, Tag, Task,
+  ItemFieldValue, NoteLocks, NoteLockState, Passkey, PrivateStatus, PasskeysOverview, PdfImport, PluginField, PluginInfo, PluginSource, PluginsOverview, RenamePlan, Schema, Settings, SettingsResponse, SmartFolder, Stats, Tag, Task,
   TaskChanges, TaskHistoryEntry, TaskRef, TasksOverview, UpdaterState, UpdateStatus, RemoteBackupSetup, RemoteBackupConfiguration, Backup,
 } from './types.js';
 import { openNewWindow, openPageInNewWindow } from './windows.js';
@@ -177,6 +177,13 @@ export const api = {
     request<{ path: string } & NoteLockState>('POST', '/api/notes/unlock', { path, ...secret }),
   unlockOptions: () => request<Record<string, any>>('POST', '/api/notes/unlock/options'),
   relockNotes: (paths?: string[]) => request('POST', '/api/notes/relock', { paths }),
+  // private folders (backend/library/private.py): unlocked for this device; the rest is in privateWatch.ts
+  setFolderPrivate: (id: number, makePrivate: boolean, hidden = false) =>
+    request<PrivateStatus & { tree: Folder[] }>('PUT', `/api/folders/${id}/private`, { private: makePrivate, hidden }),
+  unlockPrivate: (secret: { password: string } | { credential: Record<string, unknown> }) => request<PrivateStatus>('POST', '/api/private/unlock', secret),
+  privateUnlockOptions: () => request<Record<string, any>>('POST', '/api/private/unlock/options'),
+  /** Which of these PDF tabs (their file addresses) and notes this device just stopped seeing. */
+  privateGone: (pdfs: string[], notes: string[]) => request<{ pdfs: string[]; notes: string[] }>('POST', '/api/private/gone', { pdfs, notes }),
   /** The unlocked notes were used (clicked, typed in, scrolled): they stay open the whole timeout from now. */
   touchNotes: (paths: string[]) => request<{ unlocked_for: Record<string, number | null> }>('POST', '/api/notes/unlock/touch', { paths }),
   createNote: (data: Record<string, unknown>) => request<Omit<NoteFile, 'info'>>('POST', '/api/notes/note', data),

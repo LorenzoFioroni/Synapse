@@ -68,6 +68,10 @@ DEFAULTS: dict = {
     # A locked note (backend/notes/locks.py) locks again after this many minutes without being looked
     # at or edited; the password itself is kept in auth.db, never here
     "notes_lock_minutes": 10,
+    # Private folders (backend/library/private.py) lock again after this many minutes without use,
+    # and, with private_lock_on_hide, as soon as no window of Synapse is visible on the device.
+    "private_lock_minutes": 5,
+    "private_lock_on_hide": False,
     # PDF viewer: where PDFs open. "tabs": the app's own tabs, beside the Synapse tab (also in the
     # app window, python server.py --window); "browser": a browser tab (or window) of their own.
     "pdf_open_in": "tabs",
@@ -198,6 +202,8 @@ class SettingsStore:
                     raise SettingsError("Autosave delay must be between 0.3 and 60 seconds")
                 if k == "notes_lock_minutes" and not 1 <= v <= 1440:
                     raise SettingsError("Locked notes lock again after 1 to 1440 minutes")
+                if k == "private_lock_minutes" and not 1 <= v <= 240:
+                    raise SettingsError("Private folders lock again after 1 to 240 minutes")
                 if k == "backup_keep" and not 1 <= v <= 365:
                     raise SettingsError("Keep between 1 and 365 backups")
             else:

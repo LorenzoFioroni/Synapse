@@ -30,6 +30,7 @@ import { newFolder as newNotesFolder, newNote, showTrash as showNotesTrash } fro
 import { registerNoteCommands } from './views/notes/commands.js';
 import { initItemPane, toggleItemPane } from './views/itempane.js';
 import { applyAppearance, closeSettings, openSettings, settingsOpen } from './views/settingsView.js';
+import { initPrivateFolders } from './views/privateFolders.js';
 import { initSidebar } from './views/sidebar.js';
 import {
   closeNoteTab, closeNotes, flushNote, initNotes, notesOpen, notesShortcut, openNotes, showNote,
@@ -124,6 +125,7 @@ async function boot() {
   startupStatus('Loading your library…');
   try { await Promise.all([A.loadItems(), new Promise(resolve => setTimeout(resolve, 1000))]); } finally { finishStartup(); }
   initChanges();   // show what other windows and devices change
+  initPrivateFolders();   // private folders: unlocking, locking again, and what shows then
   pluginsStarted = initPluginHost();   // task deep links wait for the plugin's page
   watchUpdates();   // the bell says when Synapse can be updated
   focusList();

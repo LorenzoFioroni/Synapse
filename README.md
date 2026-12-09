@@ -270,7 +270,8 @@ never mix.
 Synapse combines a reference library, linked Markdown notes, PDF annotations and optional
 plugins. The [feature guide](docs/features.md) covers daily workflows, the command palette,
 sidebar and bundled plugins. Notes can be [locked](docs/notes.md#locked-notes) with a password or
-a passkey. Read the [Notes guide](docs/notes.md) for the note format,
+a passkey, and library folders made [private](docs/features.md#private-folders): their papers,
+PDFs and notes show only on a device that unlocked them, and never to AI apps. Read the [Notes guide](docs/notes.md) for the note format,
 [Plugins](docs/plugins.md) for installation and permissions, and the
 [authoring guide](docs/plugin-authoring.md) to build a plugin.
 

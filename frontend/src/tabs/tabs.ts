@@ -251,6 +251,25 @@ export function notesDeleted(gone: (path: string) => boolean): void {
   saveSoon();
 }
 
+/** What the tabs show, open or recently closed: the PDFs' file addresses and the notes' paths. */
+export function shownKeys(): { pdfs: string[]; notes: string[] } {
+  const all = [...set.tabs, ...set.closed];
+  return {
+    pdfs: [...new Set(all.filter((t) => t.kind === 'pdf').map((t) => t.key))],
+    notes: [...new Set(all.filter((t) => t.kind === 'note' && t.key).map((t) => t.key))],
+  };
+}
+
+/** These PDFs and notes must no longer be shown (private folders locked): their tabs close and
+ *  cannot be reopened. */
+export function closeGone(pdfs: Set<string>, notes: Set<string>): void {
+  if (!pdfs.size && !notes.size) return;
+  closeMany(() => { for (const t of [...set.tabs]) if (t.kind === 'pdf' && pdfs.has(t.key)) set.close(t.id); });
+  set.closed = set.closed.filter((t) => !(t.kind === 'pdf' ? pdfs.has(t.key) : notes.has(t.key)));
+  if (notes.size) notesDeleted((p) => notes.has(p));
+  else saveSoon();
+}
+
 /** No note tabs (Notes was turned off in Settings). */
 export function closeNoteTabs(): void {
   closeMany(() => { for (const t of [...set.tabs]) if (t.kind === 'note') set.close(t.id); });

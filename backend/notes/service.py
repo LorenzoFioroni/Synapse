@@ -32,6 +32,7 @@ from .vault import (
     Conflict,
     InvalidPath,
     NoteExists,
+    NoteMissing,
     Vault,
     VaultError,
     is_pdf_path,
@@ -161,6 +162,8 @@ class NotesService:
 
     def rename_plan(self, old: str, new: str) -> dict:
         plan = self.rekeyer.plan(old, new)
+        # private papers' notes change too, but are not shown
+        plan["notes"] = [n for n in plan["notes"] if not self._is_hidden(n["path"])]
         for n in plan["notes"]:  # the lines of a locked note are not shown, only that it changes
             if self.index.is_locked(n["path"]) and not self.grants.allows(n["path"]):
                 n["locked"] = True
@@ -228,9 +231,28 @@ class NotesService:
         return locked and not self.grants.allows(path, extend=extend)
 
     def require_open(self, path: str, text: str | None = None, *, extend: bool = False) -> None:
-        """Raise NoteLocked unless this request may read the note at ``path``."""
+        """Raise NoteLocked unless this request may read the note at ``path`` (NoteMissing for the
+        paper note of an item it may not see: see backend/library/private.py)."""
+        if self._is_hidden(path, text):
+            raise NoteMissing(path)
         if self._closed(path, text, extend=extend):
             raise NoteLocked(path)
+
+    def is_hidden(self, path: str) -> bool:
+        """Whether the note at ``path`` is a private paper's note the code running now may not see."""
+        try:
+            return self._is_hidden(self.vault.clean_rel(path))
+        except VaultError:
+            return False
+
+    def _is_hidden(self, path: str, *texts: str | None) -> bool:
+        """Whether ``path`` (or one of its ``texts``) is the paper note of an item in a private
+        folder that the code running now may not see."""
+        keys = self.index.hidden_keys()
+        if not keys:
+            return False
+        papers = [self.index.paper_of(path)] + [frontmatter.read(t).get("paper") for t in texts if t]
+        return any(isinstance(p, str) and p.casefold() in keys for p in papers)
 
     def touch(self, paths: list[str]) -> dict:
         """The page reports that the notes were used (clicked, typed in, scrolled, touched): they
@@ -525,6 +547,8 @@ class NotesService:
     def _version_closed(self, path: str, *texts: str | None) -> bool:
         """Whether an old version of ``path`` must not be shown: the note is locked now, or it is
         gone and the version itself was locked. A note whose lock was removed shows its past."""
+        if self._is_hidden(path, *texts):
+            raise NoteMissing(path)
         current = self._current_text(path)
         if current is not None:
             return self._closed(path, current)
@@ -535,11 +559,21 @@ class NotesService:
         if not self.history.enabled:
             return {**self.history.status(), "entries": [], "milestones": []}
         self.history.checkpoint()
-        return {
-            **self.history.status(),
-            "entries": self.history.log(limit=max(1, min(limit, 500)), skip=max(0, skip)),
-            "milestones": self.history.milestones(),
-        }
+        entries = self.history.log(limit=max(1, min(limit, 500)), skip=max(0, skip))
+        if self.index.hidden_keys():
+            # private papers' notes are left out of what each change touched, and a change only to
+            # them is not listed (its subject names the note)
+            shown = []
+            for e in entries:
+                files = e.get("files") or []
+                kept = [
+                    f for f in files if not any(self._is_hidden(p) for p in {f["path"], f.get("from") or f["path"]})
+                ]
+                if files and not kept:
+                    continue
+                shown.append({**e, "files": kept} if files else e)
+            entries = shown
+        return {**self.history.status(), "entries": entries, "milestones": self.history.milestones()}
 
     def history_diff(self, a: str, b: str) -> dict:
         if not self.history.enabled:
@@ -547,7 +581,15 @@ class NotesService:
         if b == "now":
             self.history.checkpoint()
         d = self.history.diff(a, b)
-        for f in d["files"]:  # a locked note shows that it changed, never what it says
+        # a private paper's note is not there at all; a locked note shows that it changed, never what it says
+        d["files"] = [
+            f
+            for f in d["files"]
+            if not any(
+                self._is_hidden(p, f.get("before"), f.get("after")) for p in {f["path"], f.get("from") or f["path"]}
+            )
+        ]
+        for f in d["files"]:
             paths = {f["path"], f.get("from") or f["path"]}
             if any(self._version_closed(p, f.get("before"), f.get("after")) for p in paths):
                 f["locked"] = True
@@ -668,6 +710,8 @@ class NotesService:
             return self.move_pdf(path, to)
         src = self.vault.clean_rel(path)
         dst = self.vault.clean_rel(to)
+        if self._is_hidden(src):
+            raise NoteMissing(src)
         moved = Path(src).parent != Path(dst).parent
         plan = self._link_plan({src: dst}) if src != dst else Relink({})
         with self.history.change(
@@ -694,6 +738,8 @@ class NotesService:
         if is_pdf_path(path or ""):
             return self.trash_many([path], [])
         path = self.vault.clean_rel(path)
+        if self._is_hidden(path):
+            raise NoteMissing(path)
         with self.history.change(
             kind="delete", subject=f"Deleted {Path(path).stem}", device=current_device(), paths=[path]
         ):
@@ -705,6 +751,10 @@ class NotesService:
     def trash_many(self, paths: list[str], folders: list[str]) -> dict:
         inside = [n for f in folders or [] for n in self._notes_in_quietly(f)]
         notes = [self.vault.clean_rel(p) for p in paths or [] if not is_pdf_path(p or "")] + inside
+        if any(self._is_hidden(p) for p in notes):
+            from ..library.private import PrivateError
+
+            raise PrivateError("This holds notes of papers in private folders: unlock them first.", 423)
         subject = f"Deleted {Path(notes[0]).stem}" if len(notes) == 1 else f"Deleted {len(notes)} notes"
         # a deletion of PDFs only changes no note: nothing for the history
         change = (

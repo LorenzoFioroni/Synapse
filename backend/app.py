@@ -11,6 +11,7 @@ from werkzeug.exceptions import HTTPException
 
 from .config import Config
 from .library.citekeys import CitationKeyError
+from .library.private import PrivateError
 from .library.repository import NotFound
 from .services import Services
 
@@ -46,6 +47,8 @@ def create_app(config: Config | None = None, *, start_indexer: bool = True) -> F
 
     from .changes import CLIENT_HEADER
     from .library.agent import reset_device, set_device
+    from .library.private import reset_scope as reset_private_scope
+    from .library.private import set_scope as set_private_scope
     from .notes.locks import reset_viewer, set_viewer
 
     @app.before_request
@@ -56,10 +59,18 @@ def create_app(config: Config | None = None, *, start_indexer: bool = True) -> F
         who = dev["id"] if dev else ("this-computer" if g.get("this_computer") else "")
         page = "" if request.path.startswith("/mcp") else request.headers.get(CLIENT_HEADER) or ""
         g.viewer_token = set_viewer(who, page)
+        # the device asking, for private folders it unlocked (backend/library/private.py); never an
+        # AI app, the companion or anything else that signs in with a token
+        app_page = who and g.get("access_token") is None and not request.path.startswith("/mcp")
+        g.private_token = set_private_scope(who if app_page else None)
 
     @app.teardown_request
     def _device_done(_exc):
-        for key, reset in (("device_token", reset_device), ("viewer_token", reset_viewer)):
+        for key, reset in (
+            ("device_token", reset_device),
+            ("viewer_token", reset_viewer),
+            ("private_token", reset_private_scope),
+        ):
             token = g.pop(key, None)
             if token is not None:
                 try:
@@ -78,6 +89,11 @@ def create_app(config: Config | None = None, *, start_indexer: bool = True) -> F
         from .api import failure
 
         return failure(e)
+
+    @app.errorhandler(PrivateError)
+    def private_locked(e: PrivateError):
+        # a private folder that this device has not unlocked (backend/library/private.py)
+        return jsonify(error=str(e), private_locked=e.status == 423), e.status
 
     @app.errorhandler(NotFound)
     def not_found(e):

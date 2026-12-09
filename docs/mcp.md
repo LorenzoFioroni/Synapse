@@ -248,6 +248,11 @@ A [locked note](notes.md#locked-notes) is never read or changed by an AI app: th
 answer that it is locked (`NoteLocked` is a readable error, passed on by `protocol.py`),
 `get_paper` leaves its paper note out, and searches, backlinks and citation lists never list it.
 
+Papers in a [private folder](features.md#private-folders), their PDFs and paper notes, and the
+private folders themselves, do not exist for an AI app, even while a device has them unlocked:
+`mcp_server.py` calls `restrict_process()` and requests at `/mcp` run as no one
+(`backend/library/private.py`).
+
 Unless the user turns on [Changing the library](#changing-the-library), the library itself is
 read-only to the MCP server: no tool changes items, PDFs, annotations or reference lists. That
 setting is about changes, not the network. One reading tool looks something up online:

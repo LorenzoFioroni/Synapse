@@ -21,6 +21,8 @@ import { escapeHtml, modLabel, plural, storage, store } from '../util.js';
 import { openNewWindow } from '../windows.js';
 import { openExport } from './exportDialog.js';
 import { smartFolderDialog } from './organizeDialogs.js';
+import { inPrivate, lockPrivate, makePrivateDialog, openLockedFolder, setPrivate } from './privateFolders.js';
+import { privateStatus } from '../privateWatch.js';
 import { currentPageId, openPage, pageOpen } from './pages.js';
 
 export const ITEMS_MIME = 'application/x-zc-items';
@@ -51,8 +53,9 @@ export function initSidebar(): void {
       <button class="side-item" data-view="duplicates" title="Items with the same DOI, or the same title and year">${icon('copy')}<span class="nm">Duplicate Items</span><span class="count" data-count="duplicates"></span></button>
       <button class="side-item" data-view="trash" data-drop="trash">${icon('trash')}<span class="nm">Trash</span><span class="count" data-count="trash"></span></button>
 
-      <div class="side-section with-action" data-drop="folder-root">Folders
-        <button class="icon-btn side-add" data-act="new-folder" title="New folder">${icon('plus', 'icon-sm')}</button></div>
+      <div class="side-section with-action" data-drop="folder-root"><span>Folders</span>
+        <span class="side-actions"><button class="icon-btn side-add" data-act="lock-private" title="Lock private folders" hidden>${icon('lock', 'icon-sm')}</button>
+        <button class="icon-btn side-add" data-act="new-folder" title="New folder">${icon('plus', 'icon-sm')}</button></span></div>
       <div class="folder-tree" role="tree"></div>
 
       <div class="side-section with-action">Smart Folders
@@ -149,11 +152,14 @@ function paintFolders() {
     return true;
   });
   tree.innerHTML = visible.map((f) => `
-    <div class="side-item folder ${inLibrary() && state.view === `folder:${f.id}` ? 'active' : ''}" role="treeitem" tabindex="-1"
-         data-view="folder:${f.id}" data-folder="${f.id}" data-drop="folder" draggable="true" style="padding-left:${f.depth * 12}px">
+    <div class="side-item folder ${inLibrary() && state.view === `folder:${f.id}` ? 'active' : ''} ${f.private ? 'private' : ''} ${f.locked ? 'locked' : ''}" role="treeitem" tabindex="-1"
+         data-view="folder:${f.id}" data-folder="${f.id}" data-drop="folder" draggable="${f.locked ? 'false' : 'true'}" style="padding-left:${f.depth * 12}px"
+         ${f.private ? `title="${f.locked ? 'Private folder, locked: click to unlock' : `Private folder${f.hidden ? ', hidden while locked' : ''}`}"` : ''}>
       <span class="twisty ${f.hasChildren ? '' : 'none'} ${state.openFolders.has(f.id) ? 'open' : ''}" data-act="toggle">${icon('chevron', 'icon-sm')}</span>
-      ${icon('folder')}<span class="nm">${escapeHtml(f.name)}</span><span class="count">${folderTotal(f.id) || ''}</span>
+      ${icon('folder')}<span class="nm">${escapeHtml(f.name)}</span>${f.private ? `<span class="private-mark" aria-label="${f.locked ? 'Locked' : 'Private'}">${icon(f.locked ? 'lock' : 'unlock', 'icon-sm')}</span>` : ''}<span class="count">${f.locked ? '' : folderTotal(f.id) || ''}</span>
     </div>`).join('') || '<div class="side-empty">Drag items here after creating a folder with <b>+</b>.</div>';
+  const lockButton = root.querySelector<HTMLElement>('[data-act="lock-private"]')!;
+  lockButton.hidden = !privateStatus()?.unlocked || !rows.some((f) => f.private);
 }
 
 function paintSmart() {
@@ -218,6 +224,7 @@ function onClick(e: MouseEvent): void {
   const page = target.closest<HTMLElement>('[data-page]')?.dataset.page;
   if (page) { openPage(page); return; }
   if (act === 'new-folder') { newFolder(null); return; }
+  if (act === 'lock-private') { void lockPrivate(); return; }
   if (act === 'new-smart') { smartFolderDialog(null, state.query ? { query: state.query, mode: state.mode } : {}); return; }
   if (act === 'clear-tags') { A.clearTagFilter(); return; }
   if (act === 'tag-menu') {
@@ -233,6 +240,12 @@ function onClick(e: MouseEvent): void {
     if (t) A.toggleTagFilter(t.name);
     return;
   }
+  const locked = target.closest<HTMLElement>('.folder.locked');
+  if (locked && !target.closest('input')) {
+    if (!inLibrary()) emit('close-notes');
+    void openLockedFolder(Number(locked.dataset.folder));
+    return;
+  }
   const v = target.closest<HTMLElement>('[data-view]');
   if (v && !target.closest('input')) {
     // Library from Notes, Tasks or a page: back to the library as it was (the folder it showed);
@@ -246,7 +259,7 @@ function onClick(e: MouseEvent): void {
 function onDblClick(e: MouseEvent): void {
   const target = e.target as Element;
   const f = target.closest<HTMLElement>('[data-folder]');
-  if (f && !target.closest('[data-act]')) startRename(Number(f.dataset.folder));
+  if (f && !target.closest('[data-act]') && !f.classList.contains('locked')) startRename(Number(f.dataset.folder));
   const s = target.closest<HTMLElement>('[data-smart]');
   if (s) smartFolderDialog(state.sidebar.smart.find((x) => x.id === Number(s.dataset.smart)));
 }
@@ -262,6 +275,12 @@ function onContextMenu(e: MouseEvent): void {
   e.preventDefault();
   if (f) {
     const folder = folderById(f.dataset.folder)!;
+    if (folder.locked) {
+      openMenu([{ label: 'Unlock…', icon: 'unlock', run: () => openLockedFolder(folder.id) }], at);
+      return;
+    }
+    const own = !!folder.private;
+    const inside = !own && inPrivate(folder.id);   // a subfolder of a private folder is private with it
     openMenu([
       { label: 'Open in New Window', icon: 'newWindow', run: () => openNewWindow({ view: `folder:${folder.id}` }) },
       'sep',
@@ -271,6 +290,11 @@ function onContextMenu(e: MouseEvent): void {
       'sep',
       { label: 'Save Folder as Smart Folder…', icon: 'smartFolder', run: () => smartFolderDialog(null, { name: folder.name, query: `folder:"${folderPathString(folder.id)}"` }) },
       { label: 'Export Folder…', icon: 'export', run: async () => { A.setView(`folder:${folder.id}`); await A.loadItems(); openExport(state.items.map((i) => i.id)); } },
+      'sep',
+      !own && !inside ? { label: 'Make Private…', icon: 'lock', run: () => makePrivateDialog(folder) } : null,
+      own ? { label: 'Hide While Locked', checked: !!folder.hidden, run: () => setPrivate(folder, true, !folder.hidden) } : null,
+      own ? { label: 'Make Not Private', icon: 'unlock', run: () => setPrivate(folder, false) } : null,
+      own || inside ? { label: 'Lock Private Folders', icon: 'lock', run: lockPrivate } : null,
       'sep',
       { label: 'Delete Folder…', icon: 'trash', danger: true, run: () => A.deleteFolder(folder.id) },
     ], at);

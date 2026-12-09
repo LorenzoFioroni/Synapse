@@ -145,8 +145,8 @@ def serve_pdf(filename):
     # uploads were checked) is only offered as a download, so it can never run as a page or script.
     folder = svc().config.pdf_dir
     path = safe_join(str(folder), filename)
-    if path is None or not os.path.isfile(path):
-        abort(404)
+    if path is None or not os.path.isfile(path) or svc().papers.file_hidden(filename):
+        abort(404)  # a private item's file, for a device that has not unlocked: not there
     if file_is_pdf(path):
         resp = send_from_directory(folder, filename, mimetype="application/pdf")
     else:

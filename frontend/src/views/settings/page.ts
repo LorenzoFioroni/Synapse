@@ -171,6 +171,12 @@ export function settingsHtml(s: Settings, meta: Partial<SettingsResponse>): stri
           ${switchRow('show_subfolder_items', 'Folders include their subfolders’ items')}
           ${switchRow('confirm_trash', 'Ask before moving to the Trash', 'You can always Undo, or restore from the Trash.')}
         </div>
+        ${sub('Private folders')}
+        <div class="card">
+          ${selectRow('private_lock_minutes', 'Lock again after', 'Right-click a folder and choose Make Private. Its papers, their PDFs and notes show only on a device that unlocked with a passkey or the password for locked notes (Settings → Notes), and AI apps never see them. They lock again this long after you stop using Synapse.',
+    [[1, '1 minute'], [2, '2 minutes'], [5, '5 minutes'], [10, '10 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour']])}
+          ${switchRow('private_lock_on_hide', 'Lock when Synapse is out of sight', 'As soon as no window of Synapse is visible on this device: minimized, behind other windows, or the screen locked.')}
+        </div>
         ${resetFoot}</section>
 
       <section class="settings-section" id="set-notes">${head('notes', 'Notes', 'Markdown notes for papers and ideas, stored as files in your data folder.')}

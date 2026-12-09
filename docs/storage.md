@@ -130,6 +130,7 @@ All SQL for items lives in the `library/` package. HTTP endpoints never build qu
 | `tags` | tag | `name` is unique, case-insensitive (`COLLATE NOCASE`). `color` is optional. |
 | `paper_tags` | tag on an item | Primary key `(paper_id, tag_id)`. |
 | `smart_folders` | saved search | `query` and `mode` (`basic`, `all` or `fulltext`, default `all`). |
+| `private_folders` | private folder | `folder_id` (primary key), `hidden` (not listed while locked), `date_added`. See [private folders](features.md#private-folders) and `backend/library/private.py`; added with `CREATE TABLE IF NOT EXISTS` through `Database.add_schema`, and its rows go when their folder is deleted. |
 | `annotations` | PDF annotation | Tied to an attachment and a page; see `backend/library/annotations.py`. |
 | `annotation_migration` | converted legacy item | Marks items whose old annotation blob was converted. |
 | `tasks` | task | A tree through `parent_id`, ordered by `position`; title, Markdown body, `open`/`done`, due date; `deleted_at`/`deleted_batch` while in the trash; `updated_by` (`human`/`ai`) and `updated_agent` (the AI app, added later as a new column). See [tasks](tasks.md). |

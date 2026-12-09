@@ -20,9 +20,13 @@ export function lockStatus(fresh = false): Promise<NoteLocks> {
   return status;
 }
 
-/** Ask the browser for one of Synapse's passkeys and open the note with it. False when cancelled. */
-async function unlockWithPasskey(path: string): Promise<boolean> {
-  const o = await api.unlockOptions();
+/** A passkey's answer, as the server checks it. */
+export type PasskeyCredential = Record<string, unknown>;
+
+/** Ask the browser for one of Synapse's passkeys (for ``options``, a challenge from the server) and
+ *  hand its answer to ``send``. False when cancelled. */
+async function unlockWithPasskey(options: () => Promise<Record<string, any>>, send: (credential: PasskeyCredential) => Promise<unknown>): Promise<boolean> {
+  const o = await options();
   let cred: PublicKeyCredential | null;
   try {
     cred = await navigator.credentials.get({ publicKey: {
@@ -34,22 +38,36 @@ async function unlockWithPasskey(path: string): Promise<boolean> {
   }
   if (!cred) return false;
   const r = cred.response as AuthenticatorAssertionResponse;
-  await api.unlockNote(path, { credential: {
+  await send({
     id: cred.id, clientDataJSON: b64url(r.clientDataJSON), authenticatorData: b64url(r.authenticatorData),
     signature: b64url(r.signature), userHandle: r.userHandle ? b64url(r.userHandle) : null,
-  } });
+  });
   return true;
 }
 
+/** What an unlock form unlocks, and how. */
+export interface Unlocking {
+  title: string;
+  text: string;
+  /** The region's label (for screen readers). */
+  label: string;
+  /** Send the password, or a passkey's answer; rejects with a 403 for a wrong password. */
+  unlock: (with_: { password: string } | { credential: PasskeyCredential }) => Promise<unknown>;
+  /** A passkey challenge from the server. */
+  options: () => Promise<Record<string, any>>;
+  onUnlocked: () => void;
+}
+
 /**
- * The lock for ``path`` in ``host``: a big lock, the note's title, a password field and, where
- * passkeys work, a passkey button. ``onUnlocked`` runs once the server opened the note.
+ * An unlock form in ``host``: a big lock, a title, a line of text, a password field (the password
+ * for locked notes) and, where passkeys work, a passkey button. ``onUnlocked`` runs once the server
+ * accepted one of them.
  */
-export function renderLockScreen(host: HTMLElement, path: string, title: string, onUnlocked: () => void): void {
-  const el = h(`<div class="note-locked empty-state" role="region" aria-label="Locked note">
+export function renderUnlockForm(host: HTMLElement, u: Unlocking): void {
+  const el = h(`<div class="note-locked empty-state" role="region" aria-label="${escapeHtml(u.label)}">
     <div class="note-locked-icon">${icon('lock')}</div>
-    <h3>${escapeHtml(title)}</h3>
-    <p>This note is locked.</p>
+    <h3>${escapeHtml(u.title)}</h3>
+    <p>${escapeHtml(u.text)}</p>
     <form class="note-locked-form" autocomplete="off">
       <input class="input" type="password" name="password" placeholder="Password" aria-label="Password" autocomplete="current-password">
       <button class="btn btn-primary" type="submit">Unlock</button>
@@ -67,21 +85,32 @@ export function renderLockScreen(host: HTMLElement, path: string, title: string,
     if (busy) return;
     busy = true;
     el.classList.add('busy');
-    try { if (await fn()) onUnlocked(); } catch (e) {
+    try { if (await fn()) u.onUnlocked(); } catch (e) {
       if (e instanceof ApiError && e.status === 403) { input.select(); el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); toast('Wrong password.', { type: 'error' }); } else toastError(e);
     } finally { busy = false; el.classList.remove('busy'); }
   };
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     if (!input.value) { input.focus(); return; }
-    run(async () => { await api.unlockNote(path, { password: input.value }); input.value = ''; return true; });
+    run(async () => { await u.unlock({ password: input.value }); input.value = ''; return true; });
   });
-  passkey.addEventListener('click', () => run(() => unlockWithPasskey(path)));
+  passkey.addEventListener('click', () => run(() => unlockWithPasskey(u.options, (credential) => u.unlock({ credential }))));
   lockStatus().then((s) => {
     passkey.hidden = !s.passkeys;
     if (!s.password_set) { form.hidden = true; hint.hidden = false; hint.textContent = s.passkeys ? '' : 'Set a password for locked notes in Settings → Notes.'; }
   }).catch(() => null);
   requestAnimationFrame(() => { if (el.isConnected && !form.hidden) input.focus({ preventScroll: true }); });
+}
+
+/**
+ * The lock for ``path`` in ``host``: a big lock, the note's title, a password field and, where
+ * passkeys work, a passkey button. ``onUnlocked`` runs once the server opened the note.
+ */
+export function renderLockScreen(host: HTMLElement, path: string, title: string, onUnlocked: () => void): void {
+  renderUnlockForm(host, {
+    title, text: 'This note is locked.', label: 'Locked note', onUnlocked,
+    unlock: (with_) => api.unlockNote(path, with_), options: api.unlockOptions,
+  });
 }
 
 /** Unlock ``path`` in a dialog (removing a lock from the notes list). False when cancelled. */

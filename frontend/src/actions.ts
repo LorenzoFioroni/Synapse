@@ -22,7 +22,8 @@ export async function loadItems({ keepSelection = true } = {}): Promise<void> {
       res = await api.listItems({ view: state.view, q: state.query, mode: state.mode, tags: [...state.tagFilter] });
     } catch (e) {
       // the folder / smart folder shown was deleted (e.g. in another tab): fall back to the library
-      if ((e as ApiError).status === 404 && state.view !== 'library') { state.view = 'library'; emit('view'); return loadItems({ keepSelection: false }); }
+      // or is a private folder that locked (status 423)
+      if ([404, 423].includes((e as ApiError).status) && state.view !== 'library') { state.view = 'library'; emit('view'); return loadItems({ keepSelection: false }); }
       throw e;
     }
     if (seq !== loadSeq) return;           // a newer request superseded this one
@@ -408,7 +409,9 @@ export async function deleteFolder(id: number): Promise<void> {
   const subs = state.sidebar.folders.filter((x) => x.parent_id === id).length;
   if (!(await confirmDialog(`Delete the folder “${f.name}”${subs ? ' and its subfolders' : ''}?`, {
     title: 'Delete folder', confirm: 'Delete Folder', danger: true,
-    detail: 'The items inside are not deleted — they stay in My Library.',
+    detail: f.private || state.sidebar.folders.some((x) => x.private && x.parent_id === id)
+      ? 'The items inside are not deleted — they stay in My Library, and are no longer private.'
+      : 'The items inside are not deleted — they stay in My Library.',
   }))) return;
   try {
     // leave the view first if it shows this folder or one of its subfolders

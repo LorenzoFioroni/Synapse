@@ -75,6 +75,11 @@ export interface Folder {
   parent_id: number | null;
   position: number;
   count: number;           // items directly in it (not in subfolders)
+  /** A private folder (backend/library/private.py): ``hidden`` while locked; ``locked`` on a
+   *  device that has not unlocked (then its subfolders and count are not sent). */
+  private?: boolean;
+  hidden?: boolean;
+  locked?: boolean;
 }
 
 export interface Tag {
@@ -181,6 +186,8 @@ export interface Settings {
   notes_math_macros: string;
   notes_export_author: string;
   notes_lock_minutes: number;
+  private_lock_minutes: number;
+  private_lock_on_hide: boolean;
   annotation_color_highlight: string;
   annotation_color_underline: string;
   annotation_color_text: string;
@@ -301,6 +308,9 @@ export interface NoteSaved extends NoteLockState { path: string; hash: string; i
 export interface NoteLockState { locked?: boolean; unlocked_for?: number | null }
 
 /** GET /api/notes/locks: whether locked notes can be used here. */
+/** Private folders on this device (GET /api/private). */
+export interface PrivateStatus { unlocked: boolean; unlocked_for: number | null; folders: number | null; minutes: number; lock_on_hide: boolean; password_set: boolean; passkeys: boolean }
+
 export interface NoteLocks { password_set: boolean; passkeys: boolean; minutes: number; this_computer: boolean; can_confirm: boolean; confirmed: boolean }
 
 /** A note's index entry with its tags and headings (GET /api/notes/note: ``info``). */

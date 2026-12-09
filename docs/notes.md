@@ -86,6 +86,11 @@ Closing its tab, reloading the page or restarting Synapse locks it again. Withou
 - Its title, folder and the fact that it is locked stay visible.
 - The browser never keeps its text in local storage (no drafts, no parked undo history).
 
+The paper note of a paper in a [private folder](features.md#private-folders) is hidden further:
+for a device that has not unlocked private folders it is not there at all (404, left out of the
+list, search, backlinks, citations, the graph, task references and the notes history), through
+`NotesIndex.hidden_keys` and `NotesService.require_open`.
+
 AI apps never get a grant: the MCP server answers that the note is locked (also over `/mcp`,
 which gets no page id), `get_paper` leaves its paper note out, and Ask AI refuses it as context
 (`companion/prompt.py` builds without the page's grants).
