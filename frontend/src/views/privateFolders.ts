@@ -12,10 +12,10 @@ import type { Folder, PrivateStatus } from '../types.js';
 import { openDialog } from '../ui/dialog.js';
 import { toast, toastError } from '../ui/toast.js';
 import { escapeHtml } from '../util.js';
-import { lockPrivateNow, onPrivateChange, privateStatus, setPrivateStatus, watchPrivate } from '../privateWatch.js';
+import { beforePrivateLock, lockPrivateNow, onPrivateChange, privateStatus, setPrivateStatus, watchPrivate } from '../privateWatch.js';
 import { lockStatus, renderUnlockForm, setPasswordDialog } from './notes/lockScreen.js';
-import { notesChanged } from './notes/notesView.js';
-import { ws } from './notes/workspace.js';
+import { closeNotesGone, notesChanged } from './notes/notesView.js';
+import { hooks as noteHooks, ws } from './notes/workspace.js';
 
 /** Whether folder ``id`` is private or inside a private folder (as the sidebar knows it now). */
 export function inPrivate(id: number | null | undefined): boolean {
@@ -44,6 +44,8 @@ async function changed(now: PrivateStatus, before: PrivateStatus | null): Promis
       const keys = shownKeys();
       const gone = await api.privateGone(keys.pdfs, keys.notes);
       closeGone(new Set(gone.pdfs), new Set(gone.notes));
+      const notes = new Set(gone.notes);
+      if (notes.size) closeNotesGone((p) => notes.has(p));
     } catch { /* the server cannot be reached: the tabs' own requests fail */ }
     void syncOffline();   // offline copies of what was private before go (docs/offline.md)
   }
@@ -152,6 +154,7 @@ function inPrivateAfter(tree: Folder[], id: number | null): boolean {
 export function initPrivateFolders(): void {
   watchPrivate();
   onPrivateChange((now, before) => { void changed(now, before); });
+  beforePrivateLock(() => noteHooks.saveAll());   // what was just typed in a private note is saved first
   commands.register({
     id: 'core.private.unlock', title: 'Unlock Private Folders…',
     when: () => !privateStatus()?.unlocked,

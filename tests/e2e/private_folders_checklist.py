@@ -92,6 +92,7 @@ async def main():
         api("/api/items/folders", "POST", json={"ids": [guest["id"]], "add": [reviews2["id"]]})
         api("/api/notes/folder", "POST", json={"path": "Referee"})
         api("/api/notes/note", "POST", json={"path": "Referee/quokka.md", "text": "# Quokka report\n\nAccept.\n"})
+        api("/api/notes/note", "POST", json={"path": "Referee/second.md", "text": "# Second round\n\nMinor.\n"})
         api("/api/items/folders", "POST", json={"ids": [secret["id"]], "add": [folder["id"]]})
         row = f'.side-item.folder[data-folder="{folder["id"]}"]'
 
@@ -233,16 +234,50 @@ async def main():
             await page.press(".dialog .note-locked input[type=password]", "Enter")
             await page.wait_for_selector(f"{nrow}:not(.locked)")
             await page.wait_for_selector('.nt-row.note[data-path="Referee/quokka.md"]')
-            await page.click('.nt-row.note[data-path="Referee/quokka.md"]')
-            await page.wait_for_selector('.tab.note.active, .tab.active[data-kind="note"]', timeout=5000)
+            # one private note in a tab of its own (kept), one shown, and a typed change not saved yet
+            await page.dblclick('.nt-row.note[data-path="Referee/second.md"]')
+            await page.wait_for_selector('.notes-main :text("Minor.")', timeout=10000)
+            await page.dblclick('.nt-row.note[data-path="Referee/quokka.md"]')
             await page.wait_for_selector('.notes-main :text("Accept.")', timeout=10000)
             await shot(page, "notes-unlocked")
+            await page.click(".notes-main .cm-content")
+            await page.keyboard.press(f"{MOD}+End")
+            await page.keyboard.type(" Typed just before locking.")
             await page.click('.notes-tree-head [data-act="lock-private"]')
-            await page.wait_for_selector(f"{nrow}.locked")
-            await page.wait_for_function("!document.querySelector('.nt-row.note[data-path=\"Referee/quokka.md\"]')")
+            await page.wait_for_selector(".tab.note", state="detached")
+            await page.wait_for_timeout(7000)  # past the open notes' checks for changes made elsewhere
             check(
-                "unlocking shows its notes; locking hides them and closes the open note",
-                "Quokka" not in await page.evaluate("document.querySelector('.tabs')?.innerText || ''"),
+                "locking closes the private notes' tabs without asking anything",
+                await page.locator(".dialog").count() == 0 and await page.locator(".tab.note").count() == 0,
+                await page.evaluate(
+                    "(document.querySelector('.dialog')?.innerText || '') + ' | tabs: ' + "
+                    "[...document.querySelectorAll('.tab')].map((t) => t.className + ':' + t.innerText).join(', ')"
+                ),
+            )
+            saved = (Path(DATA) / "notes" / "Referee" / "quokka.md").read_text("utf-8")
+            check("what was typed just before locking was saved first", "Typed just before locking." in saved)
+            unlock_note = s.get(BASE + "/api/notes/note", params={"path": "Referee/quokka.md"})
+            check("the private note is locked for this device", unlock_note.status_code == 404)
+            await page.click('[data-act="open-notes"]')
+            await page.wait_for_selector(f"{nrow}.locked")
+            check(
+                "in Notes, the folder is locked and its notes are not listed",
+                await page.locator('.nt-row.note[data-path^="Referee/"]').count() == 0,
+            )
+            # locked without this page doing it (the time ran out, or another browser of the device):
+            # the open note notices it by itself, and its tab just closes too
+            await page.click(nrow)
+            await page.fill(".dialog .note-locked input[type=password]", "hunter22")
+            await page.press(".dialog .note-locked input[type=password]", "Enter")
+            await page.wait_for_selector('.nt-row.note[data-path="Referee/quokka.md"]')
+            await page.dblclick('.nt-row.note[data-path="Referee/quokka.md"]')
+            await page.wait_for_selector('.notes-main :text("Accept.")', timeout=10000)
+            s.post(BASE + "/api/private/lock").raise_for_status()
+            await page.wait_for_selector(".tab.note", state="detached", timeout=15000)
+            await page.wait_for_timeout(1000)
+            check(
+                "locked elsewhere, the open note's tab closes without asking",
+                await page.locator(".dialog").count() == 0,
             )
 
             # 8. offline use keeps nothing private, and forgets what it saved before

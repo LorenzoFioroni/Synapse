@@ -315,6 +315,16 @@ def test_a_private_notes_folder_shows_nothing_until_unlocked(client, svc, notes)
     assert note.headers["X-Synapse-Private"] == "1" and note.headers["Cache-Control"] == "no-store"
     f = client.get(f"/api/note-pdfs/{notes['pdf']}/file")
     assert f.status_code == 200 and f.headers["X-Synapse-Private"] == "1"
+    # once locked again, a tab showing that PDF or note learns that it closes
+    client.post("/api/private/lock")
+    gone = client.post(
+        "/api/private/gone",
+        json={
+            "pdfs": [f"/api/note-pdfs/{notes['pdf']}/file"],
+            "notes": ["Reviews/Nature/report.md", "Public/plain.md"],
+        },
+    ).get_json()
+    assert gone == {"pdfs": [f"/api/note-pdfs/{notes['pdf']}/file"], "notes": ["Reviews/Nature/report.md"]}
 
 
 def test_a_hidden_private_notes_folder_is_not_listed_and_moves_stay_private(client, svc, notes):

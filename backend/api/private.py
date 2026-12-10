@@ -154,4 +154,5 @@ def _pdf_gone(address: str) -> bool:
             s.papers.get_attachment(int(m.group(1)))
         except NotFound:
             return True
-    return False
+    m = re.fullmatch(r"/api/note-pdfs/(\d+)/file", address)  # a PDF in a private notes folder
+    return m is not None and s.note_pdfs.get(int(m.group(1))) is None

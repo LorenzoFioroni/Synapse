@@ -33,6 +33,7 @@ import { OFFLINE_EVENT, offlineEnabled, offlineNow } from '../offline.js';
 import { NOTES_EVENT, PLACES_EVENT, localNote, noteChosen, notePending } from '../offlineNotes.js';
 import { notesOfflineEntry } from '../offlineSync.js';
 import { unlockPrivateDialog } from '../views/privateFolders.js';
+import { onPrivateChange, refreshPrivate } from '../privateWatch.js';
 import { offlineConflictDialog } from '../views/notes/offlineConflict.js';
 import { type Screen, back, push, selectTab } from './shell.js';
 import { chevron, navBar, navButton, openSheet, rootHeader, roundButton, settingsButton } from './ui.js';
@@ -286,8 +287,11 @@ export function noteScreen(path: string, { line = null, edit = false }: { line?:
       // a locked note's text is never kept in local storage; looking at it keeps it unlocked, and
       // once it locked again (unused for Settings' time) the screen goes
       const locked = !!res.locked;
-      const noteDrafts = locked ? { get: () => null, set: () => {}, remove: drafts.remove } : drafts;
-      if (locked) drafts.remove(`zc.noteDraft:${path}`);
+      // nor is a private one's (backend/library/private.py); when private folders lock, the screen just goes
+      const quiet = locked || !!res.private;
+      const noteDrafts = quiet ? { get: () => null, set: () => {}, remove: drafts.remove } : drafts;
+      if (quiet) drafts.remove(`zc.noteDraft:${path}`);
+      const stopPrivate = res.private ? onPrivateChange((now) => { if (!now.unlocked) back(); }) : () => {};
       // tapping, scrolling and typing keep it open; a screen only left open locks after Settings' time
       const lockedAgain = () => { clearInterval(lockTimer); toast('The note locked again.'); back(); };
       const stopReporting = locked ? reportActivity(el, () => path, (_p, left) => { if (left === null) lockedAgain(); }) : () => {};
@@ -306,6 +310,10 @@ export function noteScreen(path: string, { line = null, edit = false }: { line?:
         api: { save: api.saveNote, get: api.getNote, check: api.checkNote, create: api.recreateNote },
         onStatus: (st) => { saveLabel.textContent = editing || st !== 'saved' ? STATUS[st] : ''; saveLabel.dataset.status = st; },
         onConflict: async (c) => {
+          if (c.deleted && res.private) {   // gone because private folders locked: the screen just goes
+            const s = await refreshPrivate();
+            if (s && !s.unlocked) { back(); return; }
+          }
           // the phone keeps it simple: keep what you wrote (saved over), or take the other version
           const keep = await confirmDialog(c.deleted ? 'This note was deleted elsewhere. Keep your text as the note?' : 'This note was changed elsewhere while you wrote.',
             { title: 'Changed elsewhere', confirm: 'Keep mine', detail: c.deleted ? '' : 'Cancel takes the other version instead; what you wrote here is then lost.' });
@@ -444,6 +452,7 @@ export function noteScreen(path: string, { line = null, edit = false }: { line?:
         off('notes-count', remote);
         clearInterval(lockTimer);
         stopReporting();
+        stopPrivate();
         void session.save().finally(() => { session.dispose(); if (locked) api.relockNotes([path]).catch(() => null); });
         editor?.destroy();
         window.visualViewport?.removeEventListener('resize', keyboard);

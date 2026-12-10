@@ -61,8 +61,15 @@ export async function refreshPrivate(): Promise<PrivateStatus | null> {
   return s;
 }
 
-/** Lock private folders on this device now. */
+const beforeLock: (() => Promise<unknown>)[] = [];
+
+/** Run ``fn`` before this page locks private folders (to save what was just typed). */
+export function beforePrivateLock(fn: () => Promise<unknown>): void { beforeLock.push(fn); }
+
+/** Lock private folders on this device now (after saving what the page has; a few seconds at most). */
 export async function lockPrivateNow(): Promise<void> {
+  const saved = Promise.all(beforeLock.map((fn) => fn().catch(() => null)));
+  await Promise.race([saved, new Promise((r) => setTimeout(r, 3000))]);
   setPrivateStatus(await call('POST', '/api/private/lock'));
 }
 

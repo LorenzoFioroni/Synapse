@@ -260,14 +260,23 @@ export function shownKeys(): { pdfs: string[]; notes: string[] } {
   };
 }
 
-/** These PDFs and notes must no longer be shown (private folders locked): their tabs close and
- *  cannot be reopened. */
+/** These PDFs and notes must no longer be shown (private folders locked): their tabs close, the
+ *  one shown too, and none of them can be reopened. (The notes view puts their notes away.) */
 export function closeGone(pdfs: Set<string>, notes: Set<string>): void {
   if (!pdfs.size && !notes.size) return;
-  closeMany(() => { for (const t of [...set.tabs]) if (t.kind === 'pdf' && pdfs.has(t.key)) set.close(t.id); });
+  closeMany(() => {
+    for (const t of [...set.tabs]) if (t.kind === 'pdf' ? pdfs.has(t.key) : !!t.key && notes.has(t.key)) set.close(t.id);
+  });
   set.closed = set.closed.filter((t) => !(t.kind === 'pdf' ? pdfs.has(t.key) : notes.has(t.key)));
-  if (notes.size) notesDeleted((p) => notes.has(p));
-  else saveSoon();
+  saveSoon();
+}
+
+/** These notes may no longer be shown (private folders locked): their tabs close, the one shown
+ *  too, and cannot be reopened. */
+export function hideNoteTabs(gone: (path: string) => boolean): void {
+  closeMany(() => { for (const t of [...set.tabs]) if (t.kind === 'note' && t.key && gone(t.key)) set.close(t.id); });
+  set.closed = set.closed.filter((t) => t.kind !== 'note' || !gone(t.key));
+  saveSoon();
 }
 
 /** No note tabs (Notes was turned off in Settings). */
