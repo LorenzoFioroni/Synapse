@@ -61,7 +61,7 @@ def guarded(fn):
         except VaultError as e:
             return error(message_of(e) if e.args else type(e).__name__, e.status)
         except PrivateError as e:  # a private folder this device has not unlocked
-            return jsonify(error=str(e), private_locked=e.status == 423), e.status
+            return jsonify(error=message_of(e), private_locked=e.status == 423), e.status
         except ValueError as e:
             return failure(e)
 

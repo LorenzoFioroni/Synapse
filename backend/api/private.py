@@ -14,7 +14,7 @@ from ..access.proxy import client_addr
 from ..library.private import PrivateError
 from ..library.repository import NotFound
 from ..notes.vault import NoteMissing, VaultError
-from . import body, error, failure, svc
+from . import body, error, failure, message_of, svc
 
 bp = Blueprint("private", __name__, url_prefix="/api")
 
@@ -62,7 +62,7 @@ def set_private(fid):
     try:
         s.private.set(fid, private=private, hidden=bool(d.get("hidden")))
     except PrivateError as e:
-        return jsonify(error=str(e), private_locked=True), e.status
+        return jsonify(error=message_of(e), private_locked=True), e.status
     return jsonify(tree=s.folders.tree(), **_status())
 
 
@@ -77,7 +77,7 @@ def set_notes_folder_private():
     try:
         s.note_service.set_folder_private(str(d.get("path") or ""), private, bool(d.get("hidden")))
     except PrivateError as e:
-        return jsonify(error=str(e), private_locked=True), e.status
+        return jsonify(error=message_of(e), private_locked=True), e.status
     except NoteMissing:
         return error("There is no such notes folder.", 404)
     except VaultError as e:
