@@ -241,3 +241,11 @@ body.has-tabs.sidebar-open::after { top: calc(var(--tabbar-h) + var(--toolbar-h)
   .pane-resizer::after { left: 8px; }
   #toolbar, #sidebar, .items-head, .row, .nt-row, .menu { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 }
+
+/* private folders (views/privateFolders.ts) */
+.side-section .side-actions { display: inline-flex; align-items: center; gap: 2px; }
+.side-item.folder .private-mark { display: inline-flex; margin-left: 4px; color: var(--text-3); flex: none; }
+.side-item.folder.locked .nm { color: var(--text-2); }
+.side-item.folder.locked { cursor: pointer; }
+.private-dialog { display: flex; flex-direction: column; gap: 10px; max-width: 460px; line-height: 1.5; }
+.private-dialog .check { display: flex; align-items: center; gap: 8px; }

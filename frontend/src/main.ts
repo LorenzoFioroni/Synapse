@@ -17,7 +17,7 @@ import { type NavEntry, initNav, navPush, navReplace, navSnapshot, navUpdate } f
 import { initChanges } from './changes.js';
 import { startPresence } from './presence.js';
 import {
-  activePdfWindow, closeNoteTabs, homeUnderneath, initTabs, pdfTabActive, repaintColors, noteEdited, noteModeChanged, notesDeleted as tabsNotesDeleted, notesRenamed as tabsNotesRenamed, retitlePdfTabs, openNoteTab, openViewerTab,
+  activePdfWindow, closeNoteTabs, hideNoteTabs, homeUnderneath, initTabs, pdfTabActive, repaintColors, noteEdited, noteModeChanged, notesDeleted as tabsNotesDeleted, notesRenamed as tabsNotesRenamed, retitlePdfTabs, openNoteTab, openViewerTab,
   setHomeLabel, showHome, tabShortcut,
 } from './tabs/tabs.js';
 import { type Mode, folderColor, noteTabs } from './views/notes/workspace.js';
@@ -32,6 +32,7 @@ import { newFolder as newNotesFolder, newNote, showTrash as showNotesTrash } fro
 import { registerNoteCommands } from './views/notes/commands.js';
 import { initItemPane, toggleItemPane } from './views/itempane.js';
 import { applyAppearance, closeSettings, openSettings, settingsOpen } from './views/settingsView.js';
+import { initPrivateFolders } from './views/privateFolders.js';
 import { initSidebar } from './views/sidebar.js';
 import {
   closeNoteTab, closeNotes, flushNote, initNotes, notesOpen, notesShortcut, openNotes, showNote,
@@ -92,7 +93,7 @@ async function boot() {
   // Notes open in tabs: the first tab shows the library or Tasks, a note tab its note.
   initTabs({ home: goHome, note: (path, mode) => showNote(path, mode as Mode | undefined), noteClosed: closeNoteTab, flushNote, noteColor: folderColor });
   on('notes-count', repaintColors);   // the notes listing came again: folder colours may have changed
-  Object.assign(noteTabs, { open: openNoteTab, edited: noteEdited, modeChanged: noteModeChanged, renamed: tabsNotesRenamed, deleted: tabsNotesDeleted, retitlePdfs: retitlePdfTabs });
+  Object.assign(noteTabs, { open: openNoteTab, edited: noteEdited, modeChanged: noteModeChanged, renamed: tabsNotesRenamed, deleted: tabsNotesDeleted, hide: hideNoteTabs, retitlePdfs: retitlePdfTabs });
   on('settings', () => { if (state.settings.notes_enabled === false) closeNoteTabs(); });
   startPresence();
   initAskAi();
@@ -126,6 +127,7 @@ async function boot() {
   startupStatus('Loading your library…');
   try { await Promise.all([A.loadItems(), new Promise(resolve => setTimeout(resolve, 1000))]); } finally { finishStartup(); }
   initChanges();   // show what other windows and devices change
+  initPrivateFolders();   // private folders: unlocking, locking again, and what shows then
   pluginsStarted = initPluginHost();   // task deep links wait for the plugin's page
   watchUpdates();   // the bell says when Synapse can be updated
   focusList();

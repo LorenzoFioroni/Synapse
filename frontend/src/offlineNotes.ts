@@ -264,7 +264,15 @@ export function setChosen(notes: string[], folders: string[], on: boolean): void
 }
 
 /** The notes of the listing that are chosen. */
-export const chosenPaths = (listing: NotesListing): string[] => listing.notes.map((n) => n.path).filter(noteChosen);
+export const chosenPaths = (listing: NotesListing): string[] => listing.notes.filter((n) => !n.private).map((n) => n.path).filter(noteChosen);
+
+/** Whether a note or notes folder is private (in a private notes folder, or a private paper's
+ *  note; backend/library/private.py), as the last listing said: it is never kept offline. */
+export function privateNote(path: string): boolean {
+  if (!view) return false;
+  return Object.keys(view.private_folders || {}).some((f) => path === f || path.startsWith(`${f}/`))
+    || !!view.notes.find((n) => n.path === path)?.private;
+}
 
 /* ------------------------------------------------------------------ the note calls */
 type Net<T> = () => Promise<T>;
@@ -282,10 +290,10 @@ function asFile(n: LocalNote): NoteFile {
   return { ...(n.file || {}), path: n.path, text: n.text, hash: n.localHash || n.baseHash || newLocalHash(), info: n.file?.info ?? null } as NoteFile;
 }
 
-/** Keeps the latest copy of a chosen note that is not locked; forgets a locked one. */
+/** Keeps the latest copy of a chosen note that is not locked or private; forgets one that is. */
 async function remember(r: NoteFile): Promise<void> {
   if (!offlineEnabled() || !noteChosen(r.path) || notePending(r.path)) return;
-  if (r.locked) { if (mem.has(r.path)) await dropNote(r.path); return; }
+  if (r.locked || r.private) { if (mem.has(r.path)) await dropNote(r.path); return; }
   const old = mem.get(r.path);
   if (old && old.baseHash === r.hash && old.text === r.text) return;
   await putNote({ path: r.path, baseHash: r.hash, baseText: r.text, text: r.text, versions: [], file: { info: r.info }, conflict: null });
@@ -305,7 +313,7 @@ export const notesOffline = {
     if (n && notePending(path)) return asFile(n);
     try {
       const r = await net();
-      if (r.locked) opened.delete(path); else opened.set(path, { hash: r.hash, text: r.text, info: r.info });
+      if (r.locked || r.private) opened.delete(path); else opened.set(path, { hash: r.hash, text: r.text, info: r.info });
       void remember(r);
       return r;
     } catch (e) {

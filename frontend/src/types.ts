@@ -53,6 +53,8 @@ export interface Item {
   attachments?: Attachment[];
   tags?: string[];
   folder_ids?: number[];
+  /** In a private folder (backend/library/private.py): sent only to a device that unlocked; never kept offline. */
+  private?: boolean;
   dup_group?: number;      // in the Duplicates view: items of one group share it
   /** A paper outside the library, from a plugin's list (backend/plugins/outside.py); its id is "x:<key>". */
   _outside?: boolean;
@@ -75,6 +77,11 @@ export interface Folder {
   parent_id: number | null;
   position: number;
   count: number;           // items directly in it (not in subfolders)
+  /** A private folder (backend/library/private.py): ``hidden`` while locked; ``locked`` on a
+   *  device that has not unlocked (then its subfolders and count are not sent). */
+  private?: boolean;
+  hidden?: boolean;
+  locked?: boolean;
 }
 
 export interface Tag {
@@ -181,6 +188,8 @@ export interface Settings {
   notes_math_macros: string;
   notes_export_author: string;
   notes_lock_minutes: number;
+  private_lock_minutes: number;
+  private_lock_on_hide: boolean;
   annotation_color_highlight: string;
   annotation_color_underline: string;
   annotation_color_text: string;
@@ -218,6 +227,8 @@ export interface NoteInfo {
   tags: string[];
   /** ``locked: true`` in its front matter: it opens only after the password or a passkey (backend/notes/locks.py). */
   locked?: boolean;
+  /** In a private notes folder, or a private paper's note (backend/library/private.py): never kept offline. */
+  private?: boolean;
 }
 
 /** Who made a recorded change, and what kind of change it was (backend/notes/history/). */
@@ -298,7 +309,10 @@ export interface NoteFile extends NoteLockState { path: string; text: string; ha
 export interface NoteSaved extends NoteLockState { path: string; hash: string; info: NoteDetails | null }
 
 /** Whether a note is locked and, once this page unlocked it, the seconds before it locks again. */
-export interface NoteLockState { locked?: boolean; unlocked_for?: number | null }
+export interface NoteLockState { locked?: boolean; unlocked_for?: number | null; private?: boolean }
+
+/** Private folders on this device (GET /api/private): library and notes folders together. */
+export interface PrivateStatus { unlocked: boolean; unlocked_for: number | null; private_folders: number | null; minutes: number; lock_on_hide: boolean; password_set: boolean; passkeys: boolean }
 
 /** GET /api/notes/locks: whether locked notes can be used here. */
 export interface NoteLocks { password_set: boolean; passkeys: boolean; minutes: number; this_computer: boolean; can_confirm: boolean; confirmed: boolean }
@@ -360,6 +374,7 @@ export interface NotePdf {
   path: string;
   name: string;
   size: number;
+  private?: boolean;   // in a private notes folder: never kept offline
 }
 
 export interface NotesListing {
@@ -368,6 +383,9 @@ export interface NotesListing {
   folders: string[];
   /** Notes folders given a colour (backend/notes/folder_colors.py): folder path → #rrggbb. */
   folder_colors?: Record<string, string>;
+  /** Private notes folders shown (backend/notes/private_folders.py): ``locked`` on a device that
+   *  has not unlocked them (then nothing inside them is listed), else whether ``hidden`` while locked. */
+  private_folders?: Record<string, { locked?: boolean; hidden?: boolean }>;
   stats: { notes: number; links: number };
 }
 

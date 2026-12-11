@@ -91,9 +91,11 @@ def main(argv=None) -> int:
         )
         return 1
 
+    from backend.library.private import restrict_process
     from backend.mcp import build_server, serve_stdio
     from backend.services import Services
 
+    restrict_process()  # AI apps never see items in private folders (backend/library/private.py)
     services = Services(config)
     # This process never runs the app's background jobs (attachment sweeps etc.).
     services.note_service.on_change = None

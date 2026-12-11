@@ -19,6 +19,7 @@ import time
 from collections.abc import Callable
 
 from ..library.identifiers import identifiers, norm_arxiv, norm_doi, title_key
+from ..library.private import restricted
 from ..online.http import LookupFailed
 from .sources import fetch
 from .store import REF_FIELDS, CitationStore
@@ -110,7 +111,8 @@ class Citations:
                 continue
             self.running = item_id
             try:
-                self.fetch_now(item_id)
+                with restricted():  # never sends a private item's identifiers online in the background
+                    self.fetch_now(item_id)
                 self.last_error = None
             except Exception as e:  # keep going with the rest of the queue
                 self.last_error = str(e)
@@ -135,9 +137,12 @@ class Citations:
 
     def _library_signature(self) -> tuple:
         """Changes whenever an item is added, edited, trashed, restored or deleted."""
+        private = getattr(self.papers, "private", None)
         with self.papers.db.session() as c:
-            return (self.papers.db.version,) + tuple(
-                c.execute("SELECT COUNT(*), MAX(date_modified), COUNT(deleted_at), MAX(rowid) FROM papers").fetchone()
+            return (
+                self.papers.db.version,
+                private.may_see() if private else True,  # private items in it or not
+                *c.execute("SELECT COUNT(*), MAX(date_modified), COUNT(deleted_at), MAX(rowid) FROM papers").fetchone(),
             )
 
     def _library_index(self):

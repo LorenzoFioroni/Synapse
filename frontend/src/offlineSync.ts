@@ -4,14 +4,14 @@
 // by one, when the user makes them available offline (offlineMenuEntry). See docs/offline.md.
 import { api, fileUrl } from './api.js';
 import { OFFLINE_EVENT, SIGNED_OUT_EVENT, forgetFiles, putSaved, refreshPill, setRefusedNotice, setWaitingCounter, signInNeeded, tellWorker, tryAgainLater, offlineEnabled, offlineNow, offlineSupported, pdfSaved, pruneFiles, refreshSaved, removeOfflineCopy, saveFiles, setOfflineFlag, startOffline } from './offline.js';
-import { NOTES_EVENT, PLACES_EVENT, type LocalNote, type PlaceOp, chosen, chosenPaths, dropNote, dropOp, folderChosen, setChosen, loadNotes, localNote, localNotes, notePending, noteChosen, originsAfter, originsGone, placeOps, retarget, putNote, rekeyNote, removeLocalNotes, sentTrash, setNotesPusher, settleRecords } from './offlineNotes.js';
+import { NOTES_EVENT, PLACES_EVENT, type LocalNote, type PlaceOp, chosen, chosenPaths, dropNote, dropOp, folderChosen, setChosen, loadNotes, localNote, localNotes, notePending, noteChosen, originsAfter, originsGone, placeOps, privateNote, retarget, putNote, rekeyNote, removeLocalNotes, sentTrash, setNotesPusher, settleRecords } from './offlineNotes.js';
 import { PLUGINS_QUEUE_EVENT, flushQueue, loadQueue, queuedCount, removeQueue, setBeforeFlush } from './plugins/offlineQueue.js';
 import { loadItems } from './actions.js';
 import { type ApiError } from './api.js';
 import { LIBRARY_EVENT, dropLibraryOp, forgetSavedLibrary, libraryOps, loadLibraryQueue, removeLibraryQueue, setLibraryOpAside, setLibraryPusher } from './offlineLibrary.js';
 import { emit, state } from './store.js';
 import { openDialog } from './ui/dialog.js';
-import type { Attachment, Item, Sidebar } from './types.js';
+import type { Attachment, Item, ItemList, NotesListing, Sidebar } from './types.js';
 import type { MenuEntry } from './ui/menu.js';
 import { toast } from './ui/toast.js';
 import { escapeHtml, plural, storage, store } from './util.js';
@@ -91,19 +91,22 @@ async function run(all: boolean): Promise<void> {
   const [library, notes, plugins] = await Promise.all([api.listItems({ view: 'library' }), api.notes().catch(() => null), api.plugins().catch(() => null)]);
   // the trash and the duplicates too: offline, every other view is worked out from these (offlineLibrary.ts)
   const [trash] = await Promise.all([api.listItems({ view: 'trash' }).catch(() => null), api.listItems({ view: 'duplicates' }).catch(() => null)]);
+  await scrubPrivate([...library.items, ...(trash?.items || [])], library.sidebar, notes);
   // the routes plugins keep for offline use (API 1.16)
   const kept = (plugins?.plugins || []).filter((p) => p.running && p.offline?.keep.length)
     .flatMap((p) => p.offline!.keep.map((k) => `/api/plugins/${encodeURIComponent(p.id)}${k}`));
   await saveFiles(kept, true);
   if (notes) await keepNotes(chosenPaths(notes));
   await saveFiles(startupData(), true);
-  const items = library.items.filter((it) => !it._outside);
+  // private folders' papers and notes (backend/library/private.py) are never kept offline: those
+  // saved before they became private go with what left the library
+  const items = library.items.filter((it) => !it._outside && !it.private);
   await savePapers(items, all);
   // 3. the PDFs made available offline (and new papers' PDFs in folders kept offline): their
   //    annotations again (they may have changed elsewhere); a PDF changed in Synapse is saved
   //    again; what left the library is forgotten
   await refreshSaved();
-  const pdfs = [...pdfsOf(items), ...(notes?.pdfs || []).map((p) => ({ id: 0, url: `/api/note-pdfs/${p.id}/file`, type: 'pdf' }))];
+  const pdfs = [...pdfsOf(items), ...(notes?.pdfs || []).filter((p) => !p.private).map((p) => ({ id: 0, url: `/api/note-pdfs/${p.id}/file`, type: 'pdf' }))];
   const inFolders = pdfsOf(items.filter((it) => inKeptFolder(it, library.sidebar))).filter((a) => !pdfSaved(fileUrl(a)));
   if (inFolders.length) await saveAll('PDFs', inFolders.flatMap((a) => [fileUrl(a), annotationsUrl(a)]), true);
   await refreshSaved();
@@ -111,12 +114,65 @@ async function run(all: boolean): Promise<void> {
   await saveFiles(keptPdfs.map(annotationsUrl), true);
   await saveFiles(await changedPdfs(keptPdfs.map((a) => fileUrl(a))), true);
   await pruneFiles(pdfs.flatMap((a) => [fileUrl(a), annotationsUrl(a)]));
-  await pruneFiles([...items, ...(trash?.items || [])].map((it) => `/api/items/${encodeURIComponent(it.id)}`), ['item']);
+  await pruneFiles([...items, ...(trash?.items || []).filter((it) => !it.private)].map((it) => `/api/items/${encodeURIComponent(it.id)}`), ['item']);
   await pruneFiles([], ['list']);
   await refreshSaved();
   forgetSavedLibrary();
   if (offlineEnabled()) store(DONE_KEY, { at: Date.now(), failed: syncState.failed });
   await warnIfStorageFull();
+}
+
+/* ------------------------------------------------------------------ private folders */
+/** What was saved before it became private (backend/library/private.py) goes from the saved copy.
+ *  While private folders are unlocked nothing new is saved (sw.js skips answers marked
+ *  ``X-Synapse-Private``), but the lists saved earlier may hold papers or notes that are private
+ *  now: they are rewritten without them, and the answers that would name them are forgotten.
+ *  ``items``, ``sidebar`` and ``notes`` are Synapse's answers now, which mark what is private. */
+async function scrubPrivate(items: Item[], sidebar: Sidebar, notes: NotesListing | null): Promise<void> {
+  const ids = new Set(items.filter((it) => it.private).map((it) => it.id));
+  const folders = new Set(sidebar.folders.filter((f) => f.private).map((f) => f.id));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const f of sidebar.folders) if (f.parent_id !== null && folders.has(f.parent_id) && !folders.has(f.id)) { folders.add(f.id); grew = true; }
+  }
+  const noteFolders = Object.keys(notes?.private_folders || {});
+  const inNoteFolder = (p: string) => noteFolders.some((f) => p === f || p.startsWith(`${f}/`));
+  const privateNotes = new Set((notes?.notes || []).filter((n) => n.private).map((n) => n.path));
+  // locked, Synapse's answers hold nothing private, and the save that runs now keeps them instead
+  const unlocked = ids.size || privateNotes.size || sidebar.folders.some((f) => f.private && !f.locked)
+    || Object.values(notes?.private_folders || {}).some((v) => !v.locked);
+  if (!unlocked) return;
+  let c: Cache;
+  try { c = await caches.open('synapse-offline-v1'); } catch { return; }
+  for (const req of await c.keys()) {
+    const u = new URL(req.url);
+    try {
+      if (u.pathname === '/api/items' && !u.searchParams.get('ids')) {
+        const r = await c.match(req);
+        const list = r ? await r.json() as ItemList : null;
+        if (!list?.items) continue;
+        await c.put(req, new Response(JSON.stringify({
+          ...list,
+          items: list.items.filter((it) => !ids.has(it.id) && !it.private),
+          sidebar: list.sidebar && { ...list.sidebar, folders: list.sidebar.folders.filter((f) => !folders.has(f.id)) },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      } else if (u.pathname === '/api/notes') {
+        const r = await c.match(req);
+        const list = r ? await r.json() as NotesListing : null;
+        if (!list?.notes) continue;
+        await c.put(req, new Response(JSON.stringify({
+          ...list,
+          notes: list.notes.filter((n) => !privateNotes.has(n.path) && !inNoteFolder(n.path)),
+          pdfs: (list.pdfs || []).filter((p) => !inNoteFolder(p.path)),
+          folders: list.folders.filter((f) => !noteFolders.some((pf) => f.startsWith(`${pf}/`)) && !(f in (notes?.private_folders || {}))),
+          private_folders: {},
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      } else if (['/api/graph/citations', '/api/notes/keys', '/api/notes/cite_index', '/api/folders', '/api/tags', '/api/stats', '/api/missing-pdfs'].includes(u.pathname)) {
+        await c.delete(req);   // they may name private papers: saved again once private folders are locked
+      }
+    } catch { /* unreadable: left as it is */ }
+  }
+  forgetSavedLibrary();
 }
 
 /* ------------------------------------------------------------------ papers */
@@ -412,6 +468,8 @@ export async function resolveNote(path: string, choice: 'merge' | 'mine' | 'thei
 
 /** The notes list's menu entry that keeps these notes and folders for offline use, or stops; none while offline use is off. */
 export function notesOfflineEntry(notes: string[], folders: string[]): MenuEntry | null {
+  notes = notes.filter((p) => !privateNote(p));   // private notes are never kept offline
+  folders = folders.filter((f) => !privateNote(f));
   if (!offlineEnabled() || (!notes.length && !folders.length)) return null;
   const all = notes.every(noteChosen) && folders.every(folderChosen);
   if (!all) {
@@ -474,6 +532,15 @@ function folderScope(ids: number[], sidebar: Sidebar): Set<number> {
   return out;
 }
 
+/** Whether the folder is private, or in a private folder: its papers are never kept offline. */
+function privateFolder(id: number): boolean {
+  for (let f = state.sidebar.folders.find((x) => x.id === id), n = 0; f && n < 100; n++) {
+    if (f.private) return true;
+    f = state.sidebar.folders.find((x) => x.id === f!.parent_id);
+  }
+  return false;
+}
+
 /** Whether ``it`` is in a folder whose PDFs are kept offline. */
 function inKeptFolder(it: Item, sidebar: Sidebar): boolean {
   const kept = pdfFolders();
@@ -485,7 +552,7 @@ function inKeptFolder(it: Item, sidebar: Sidebar): boolean {
 /** The folder menu's entry that keeps the PDFs of its papers offline, those added later too, or
  *  stops; none while offline use is off. */
 export function folderOfflineEntry(folderId: number): MenuEntry | null {
-  if (!offlineEnabled()) return null;
+  if (!offlineEnabled() || privateFolder(folderId)) return null;
   const papers = async () => (await api.listItems({ view: `folder:${folderId}` })).items.filter((it) => !it._outside);
   if (pdfFolders().includes(folderId)) {
     return { label: 'Remove Offline Copies of Its PDFs', icon: 'download', run: async () => {
@@ -507,7 +574,8 @@ export function folderOfflineEntry(folderId: number): MenuEntry | null {
   } };
 }
 
-/** The menu entry that makes these PDFs available offline, or removes them; none while offline use is off. */
+/** The menu entry that makes these PDFs available offline, or removes them; none while offline use
+ *  is off. Callers leave out private papers' PDFs: they are never kept offline. */
 export function offlineMenuEntry(pdfs: Pdf[]): MenuEntry | null {
   pdfs = pdfs.filter((a) => a.type === 'pdf');
   if (!offlineEnabled() || !pdfs.length) return null;

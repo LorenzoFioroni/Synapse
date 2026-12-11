@@ -32,6 +32,8 @@ import { readerScreen } from './reader.js';
 import { OFFLINE_EVENT, offlineEnabled, offlineNow } from '../offline.js';
 import { NOTES_EVENT, PLACES_EVENT, localNote, noteChosen, notePending } from '../offlineNotes.js';
 import { notesOfflineEntry } from '../offlineSync.js';
+import { unlockPrivateDialog } from '../views/privateFolders.js';
+import { onPrivateChange, refreshPrivate } from '../privateWatch.js';
 import { offlineConflictDialog } from '../views/notes/offlineConflict.js';
 import { type Screen, back, push, selectTab } from './shell.js';
 import { chevron, navBar, navButton, openSheet, rootHeader, roundButton, settingsButton } from './ui.js';
@@ -111,7 +113,7 @@ export function notesScreen(): Screen {
         const pdf = t.closest<HTMLElement>('[data-pdf]');
         if (pdf?.dataset.pdfPath) { void pushPdf(pdf.dataset.pdfPath, '', null); return; }
         const f = t.closest<HTMLElement>('[data-folder]');
-        if (f) { push(folderScreen(f.dataset.folder!)); return; }
+        if (f) { openFolder(f.dataset.folder!); return; }
         const act = t.closest<HTMLElement>('[data-act]')?.dataset.act;
         if (act === 'new') void newNote();
         if (act === 'settings') void import('./main.js').then((m) => m.settingsMenu());
@@ -189,8 +191,15 @@ function pdfRow(p: NotePdf): string {
 function folderRow(f: string): string {
   const n = [...ws.overview.notes, ...(ws.overview.pdfs || [])].filter((x) => x.path.startsWith(`${f}/`)).length;
   const c = folderColor(f);
-  return `<button class="ph-folder-row" data-folder="${esc(f)}"><span class="ph-folder-icon"${c ? ` style="color:${esc(c)}"` : ''}>${icon('folder')}</span>
-    <span class="grow">${esc(f.split('/').pop()!)}</span><span class="ph-count">${n}</span>${chevron()}</button>`;
+  const locked = ws.overview.private_folders?.[f]?.locked;   // a private notes folder this device has not unlocked
+  return `<button class="ph-folder-row" data-folder="${esc(f)}"><span class="ph-folder-icon"${c ? ` style="color:${esc(c)}"` : ''}>${icon(locked ? 'lock' : 'folder')}</span>
+    <span class="grow">${esc(f.split('/').pop()!)}</span><span class="ph-count">${locked ? '' : n}</span>${chevron()}</button>`;
+}
+
+/** Open a notes folder; a private one this device has not unlocked asks to unlock first. */
+async function openFolder(f: string): Promise<void> {
+  if (ws.overview.private_folders?.[f]?.locked && !await unlockPrivateDialog()) return;
+  push(folderScreen(f));
 }
 
 function folderScreen(folder: string): Screen {
@@ -214,7 +223,7 @@ function folderScreen(folder: string): Screen {
         const n = t.closest<HTMLElement>('[data-note]');
         if (n) { push(noteScreen(n.dataset.note!)); return; }
         const f = t.closest<HTMLElement>('[data-folder]');
-        if (f) { push(folderScreen(f.dataset.folder!)); return; }
+        if (f) { openFolder(f.dataset.folder!); return; }
         const pdf = t.closest<HTMLElement>('[data-pdf-path]');
         if (pdf) { void pushPdf(pdf.dataset.pdfPath!, '', null); return; }
         if (t.closest('[data-act="new"]')) void newNote(folder);
@@ -278,8 +287,11 @@ export function noteScreen(path: string, { line = null, edit = false }: { line?:
       // a locked note's text is never kept in local storage; looking at it keeps it unlocked, and
       // once it locked again (unused for Settings' time) the screen goes
       const locked = !!res.locked;
-      const noteDrafts = locked ? { get: () => null, set: () => {}, remove: drafts.remove } : drafts;
-      if (locked) drafts.remove(`zc.noteDraft:${path}`);
+      // nor is a private one's (backend/library/private.py); when private folders lock, the screen just goes
+      const quiet = locked || !!res.private;
+      const noteDrafts = quiet ? { get: () => null, set: () => {}, remove: drafts.remove } : drafts;
+      if (quiet) drafts.remove(`zc.noteDraft:${path}`);
+      const stopPrivate = res.private ? onPrivateChange((now) => { if (!now.unlocked) back(); }) : () => {};
       // tapping, scrolling and typing keep it open; a screen only left open locks after Settings' time
       const lockedAgain = () => { clearInterval(lockTimer); toast('The note locked again.'); back(); };
       const stopReporting = locked ? reportActivity(el, () => path, (_p, left) => { if (left === null) lockedAgain(); }) : () => {};
@@ -298,6 +310,10 @@ export function noteScreen(path: string, { line = null, edit = false }: { line?:
         api: { save: api.saveNote, get: api.getNote, check: api.checkNote, create: api.recreateNote },
         onStatus: (st) => { saveLabel.textContent = editing || st !== 'saved' ? STATUS[st] : ''; saveLabel.dataset.status = st; },
         onConflict: async (c) => {
+          if (c.deleted && res.private) {   // gone because private folders locked: the screen just goes
+            const s = await refreshPrivate();
+            if (s && !s.unlocked) { back(); return; }
+          }
           // the phone keeps it simple: keep what you wrote (saved over), or take the other version
           const keep = await confirmDialog(c.deleted ? 'This note was deleted elsewhere. Keep your text as the note?' : 'This note was changed elsewhere while you wrote.',
             { title: 'Changed elsewhere', confirm: 'Keep mine', detail: c.deleted ? '' : 'Cancel takes the other version instead; what you wrote here is then lost.' });
@@ -436,6 +452,7 @@ export function noteScreen(path: string, { line = null, edit = false }: { line?:
         off('notes-count', remote);
         clearInterval(lockTimer);
         stopReporting();
+        stopPrivate();
         void session.save().finally(() => { session.dispose(); if (locked) api.relockNotes([path]).catch(() => null); });
         editor?.destroy();
         window.visualViewport?.removeEventListener('resize', keyboard);

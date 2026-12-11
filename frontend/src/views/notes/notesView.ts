@@ -6,6 +6,7 @@
 // the session to the UI. The other parts: workspace.ts (shared state), tree.ts and treeInput.ts
 // (the notes list), fileOps.ts (new, rename, move, trash), readView.ts (read mode and links),
 // sidePanel.ts (status, breadcrumbs, details), aiBar.ts (Claude's edits) and conflict.ts.
+import { lockPrivateNow, refreshPrivate } from '../../privateWatch.js';
 import { api, CLIENT_ID, openAttachment } from '../../api.js';
 import { icon } from '../../icons.js';
 import { navPush } from '../../nav.js';
@@ -25,7 +26,7 @@ import { folderOfSelection, followMove, newFolder, newNote, pickPdfs, renameNote
 import { linkDataOf } from './linkData.js';
 import { isLockedError, relockOnUnload, renderLockScreen, reportActivity } from './lockScreen.js';
 import { refitOnResize } from './mathFit.js';
-import { NoteSession, type DraftStore } from './noteSession.js';
+import { NoteSession, type Conflict, type DraftStore } from './noteSession.js';
 import { initPanels, listHidden, panelButton, peek, toggleList } from './panels.js';
 import { openPdfLink } from './pdfLinks.js';
 import { attachPdfCards } from './pdfCard.js';
@@ -38,7 +39,7 @@ import { initTreeInput } from './treeInput.js';
 import { offlineConflictDialog } from './offlineConflict.js';
 import { NOTES_EVENT, localNote } from '../../offlineNotes.js';
 import {
-  citeInfo, equationMode, hooks, itemInfo, type Mode, noteMacros, noteTabs, type NoteView, movedElsewhere, notesEnabled, notesOpen, notesRenamed, resolveNote, stemOf, taskHooks, ws,
+  citeInfo, equationMode, hooks, itemInfo, type Mode, noteMacros, noteTabs, type NoteView, movedElsewhere, notesEnabled, notesOpen, notesRenamed, resolveNote, stemOf, taskHooks, ws, notesDeleted,
 } from './workspace.js';
 
 export { notesOpen } from './workspace.js';
@@ -66,6 +67,7 @@ export function initNotes(): void {
     <section class="notes-tree-pane" aria-label="Notes">
       <div class="notes-tree-head">
         <span class="title">Notes</span>
+        <button class="icon-btn" data-act="lock-private" title="Lock private folders" hidden>${icon('lock', 'icon-sm')}</button>
         <button class="icon-btn" data-act="new-note" title="New note (${modLabel}N)">${icon('plus')}</button>
         <button class="icon-btn" data-act="new-folder" title="New folder">${icon('folderPlus')}</button>
         <button class="icon-btn" data-act="graph" title="Graph of notes and papers (${modLabel}⇧G)">${icon('link')}</button>
@@ -309,6 +311,24 @@ function checkpointAfterSave(view: NoteView): Promise<void> {
   });
 }
 
+/** A conflict to show, unless the note is gone because private folders locked (it was in one):
+ *  then its tab just closes, as privateFolders.ts closes the others. */
+async function conflicted(view: NoteView, c: Conflict): Promise<void> {
+  if (c.deleted && view.private) {
+    const s = await refreshPrivate();
+    if (s && !s.unlocked) { closeNotesGone((p) => p === view.path); return; }
+  }
+  if (ws.view === view) conflictDialog(c); else view.conflict = c;
+}
+
+/** These notes may no longer be shown (private folders locked): their views and tabs close,
+ *  the one shown too, without asking anything. */
+export function closeNotesGone(gone: (path: string) => boolean): void {
+  noteTabs.hide?.(gone);
+  if (ws.view && gone(ws.view.path)) void closeCurrent();
+  notesDeleted(gone);
+}
+
 /** A note tab is going to another window: save what was typed, so that window loads it. */
 export function flushNote(path: string): void {
   ws.views.get(path)?.session.save();
@@ -409,8 +429,8 @@ async function newEditor(view: NoteView, mode: 'live' | 'source'): Promise<NoteE
  *  was put away), and its session. Not shown yet. */
 async function createView(path: string, mode: Mode): Promise<NoteView> {
   const res = await api.getNote(path);
-  const store = res.locked ? noDrafts : drafts;
-  if (res.locked) noDrafts.remove(`zc.noteDraft:${path}`);
+  const store = res.locked || res.private ? noDrafts : drafts;   // their text never goes into local storage
+  if (res.locked || res.private) noDrafts.remove(`zc.noteDraft:${path}`);
   await ensureLib();
   const el = document.createElement('div');
   el.className = 'note-editor-view';   // in the page only while shown
@@ -419,6 +439,7 @@ async function createView(path: string, mode: Mode): Promise<NoteView> {
     path, el, session: null as unknown as NoteSession, editor: null as unknown as NoteEditor,
     info: res.info, linkData: { notes: new Map(), cites: new Map() }, linkResp: null, aiHist: null,
     mode, editMode, editorMode: editMode, top: 1, read: null, stale: false, conflict: null, used: ++viewTick,
+    private: !!res.private,
   };
   lockState(view, res);
   view.editor = await newEditor(view, editMode);
@@ -433,7 +454,7 @@ async function createView(path: string, mode: Mode): Promise<NoteView> {
     delay: state.settings.notes_autosave_ms || 1500,
     api: lockAware(view, { save: api.saveNote, get: api.getNote, check: api.checkNote, create: api.recreateNote }),
     onStatus: (st) => { if (ws.view === view) paintStatus(st); },
-    onConflict: (c) => { if (ws.view === view) conflictDialog(c); else view.conflict = c; },
+    onConflict: (c) => { void conflicted(view, c); },
     onRemoteText: (t) => {
       view.editor.replace(t);
       if (ws.view !== view) { view.read = null; return; }
@@ -804,6 +825,7 @@ function onClick(e: MouseEvent): void {
   if (act === 'mobile-list') { ws.root.classList.toggle('mobile-tree-open'); return; }
   if (act === 'new-note') { newNote(); return; }
   if (act === 'new-folder') { newFolder(folderOfSelection()); return; }
+  if (act === 'lock-private') { void lockPrivateNow(); return; }   // views/privateFolders.ts follows
   if (act === 'graph') { openNotesGraph(session ? `note:${session.path}` : null); return; }
   if (act === 'rename' && session) { renameNote(session.path); return; }
   if (act === 'export' && session) { exportMenu(session.path, actEl!); return; }

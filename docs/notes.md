@@ -23,6 +23,7 @@ change feed), [frontend.md](frontend.md) and [testing.md](testing.md).
 | `.trash-attachments/<timestamp>/` | Images no note uses any more. `.since` records when automatic emptying started. |
 | `.history/<id>.json` | AI changes as kept before the Git history, and while Git is missing (`history/legacy.py`). Every version of the notes is in `data/notes-history.git` (see [notes history](notes-history.md)). |
 | `.folders.json` | Colours given to folders: `{"folder/path": "#rrggbb"}` (see [Folder colours](#folder-colours)). |
+| `.private.json` | Private notes folders: `{"folder/path": {"hidden": false}}` (see [private folders](features.md#private-folders); `backend/notes/private_folders.py`). |
 
 Hidden folders (any name starting with `.`) are never indexed, and a path from outside can never
 point into them: `Vault.clean_rel` rejects every path segment that starts with a dot.
@@ -85,6 +86,12 @@ Closing its tab, reloading the page or restarting Synapse locks it again. Withou
 - History diffs mark it `locked` without texts; restoring a milestone keeps an existing lock.
 - Its title, folder and the fact that it is locked stay visible.
 - The browser never keeps its text in local storage (no drafts, no parked undo history).
+
+Notes in a private notes folder, and the paper note of a paper in a private library folder (see
+[private folders](features.md#private-folders)), are hidden further:
+for a device that has not unlocked private folders it is not there at all (404, left out of the
+list, search, backlinks, citations, the graph, task references and the notes history), through
+`NotesIndex.hidden_keys` and `NotesService.require_open`.
 
 AI apps never get a grant: the MCP server answers that the note is locked (also over `/mcp`,
 which gets no page id), `get_paper` leaves its paper note out, and Ask AI refuses it as context

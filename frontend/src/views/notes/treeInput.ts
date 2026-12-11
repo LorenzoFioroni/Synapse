@@ -13,6 +13,7 @@ import {
 } from './fileOps.js';
 import { exportMenu } from './exportNote.js';
 import { setLocked } from './lockScreen.js';
+import { lockPrivate, makeNotesFolderPrivateDialog, setNotesFolderPrivate, unlockPrivateDialog } from '../privateFolders.js';
 import {
   fKey, keyOf, nKey, paintSelection, refreshTree, selectOnly, selectRange, selected, toggleFolder, toggleSelected, tree, treeEl, visibleKeys,
 } from './tree.js';
@@ -33,6 +34,7 @@ function onClick(e: MouseEvent): void {
   if (e.shiftKey) { selectRange(key); paintSelection(); return; }
   if (modKey(e)) { toggleSelected(key); paintSelection(); return; }
   selectOnly(key);
+  if (row.classList.contains('locked')) { paintSelection(); void unlockPrivateDialog(); return; }   // a private folder
   if (row.classList.contains('folder')) { toggleFolder(row.dataset.folder!); return; }
   paintSelection();
   if (row.classList.contains('pdf')) openPdfRow(row); else hooks.openNote(row.dataset.path!);
@@ -88,7 +90,8 @@ function onKey(e: KeyboardEvent): void {
     }
     case 'Enter':
       if (!cursor || mod) { handled = false; break; }
-      if (isFolder) toggleFolder(path);
+      if (isFolder && ws.overview.private_folders?.[path]?.locked) void unlockPrivateDialog();
+      else if (isFolder) toggleFolder(path);
       else if (isPdf) { const pdf = (ws.overview.pdfs || []).find((x) => x.path === path); if (pdf) openNotePdf(pdf); }
       else hooks.openNote(path).then(() => (ws.mode === 'read' ? ws.root.querySelector<HTMLElement>('.note-read')!.focus() : ws.editor?.focus()));
       break;
@@ -170,6 +173,9 @@ function onContextMenu(e: MouseEvent): void {
     return;
   }
   const fp = folders[0] || '';
+  const pv = fp ? ws.overview.private_folders?.[fp] : undefined;
+  if (pv?.locked) { openMenu([{ label: 'Unlock…', icon: 'unlock', run: () => unlockPrivateDialog() }], at); return; }
+  const insidePrivate = !pv && Object.keys(ws.overview.private_folders || {}).some((f) => fp.startsWith(`${f}/`));
   const own = fp ? ws.overview.folder_colors?.[fp] || null : null;
   const color = (c: string | null) => async () => {
     try { ws.overview.folder_colors = (await api.setNoteFolderColor(fp, c)).folder_colors; } catch (e) { toastError(e); }
@@ -180,6 +186,10 @@ function onContextMenu(e: MouseEvent): void {
     { label: 'Rename…', icon: 'edit', run: () => renameFolder(fp), shortcut: 'F2' },
     { label: 'Move to folder…', icon: 'folder', run: () => pickFolder(at, items) },
     notesOfflineEntry([], [fp]),
+    !pv && !insidePrivate ? { label: 'Make Private…', icon: 'lock', run: () => makeNotesFolderPrivateDialog(fp) } : null,
+    pv ? { label: 'Hide While Locked', checked: !!pv.hidden, run: () => setNotesFolderPrivate(fp, true, !pv.hidden) } : null,
+    pv ? { label: 'Make Not Private', icon: 'unlock', run: () => setNotesFolderPrivate(fp, false) } : null,
+    pv || insidePrivate ? { label: 'Lock Private Folders', icon: 'lock', run: lockPrivate } : null,
     { section: 'Colour' },
     ...PALETTE.map((c) => ({ label: colorName(c), swatch: c, checked: own === c, run: color(c) })),
     { label: 'No Colour', swatch: '', checked: !own, run: color(null) },

@@ -7,6 +7,7 @@ from flask import Blueprint, jsonify, request
 from .. import replay
 from ..library import search as search_mod
 from ..library.fields import FIELD_MAP, schema_payload, validate_create_fields
+from ..library.private import PrivateError
 from ..library.repository import NotFound
 from ..plugins import PluginError
 from . import body, error, failure, ids_from_body, svc
@@ -41,6 +42,8 @@ def items_for_view(s, view: str, library: list[dict]) -> tuple[list[dict], str |
     if view.startswith("folder:"):
         fid = int(view.split(":", 1)[1])
         s.folders.get(fid)
+        if not s.private.folder_shown(fid):
+            raise PrivateError("This folder is private. Unlock private folders to see what is in it.", 423)
         ids = s.folders.descendants(fid) if s.settings.get("show_subfolder_items") else {fid}
         return [p for p in library if ids & set(p.get("folder_ids") or [])], None, None
     if view.startswith("source:"):  # a list of outside papers a plugin offers
@@ -213,7 +216,7 @@ def restore():
 @bp.post("/items/delete")
 def delete_permanently():
     s = svc()
-    ids = ids_from_body()
+    ids = s.papers.visible(ids_from_body())  # never private items this device has not unlocked
     if ids:
         s.backups.before("deleting items for good")
     removed = s.papers.delete_permanently(ids)

@@ -104,6 +104,8 @@ function signedInAgain() { if (signedOut) { signedOut = false; post({ type: 'rea
 // ------------------------------------------------------------------------- reading
 async function save(req, res) {
   if (off || signedOut || !res.ok || res.status !== 200 || res.type !== 'basic' || res.redirected) return res;
+  // what may hold private folders' papers or notes (backend/library/private.py) is never kept
+  if (res.headers.get('X-Synapse-Private') === '1') return res;
   const path = new URL(req.url).pathname;
   if (!KEEP.some((r) => r.test(path)) || noSearch(req.url)) return res;
   const c = await caches.open(CACHE);
