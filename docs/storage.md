@@ -24,7 +24,8 @@ data/
 │   ├── .trash/         deleted notes, in <timestamp>/ folders
 │   ├── .trash-attachments/   images no note uses any more (and the .since marker)
 │   ├── .history/       AI changes kept before the Git history (and while Git is missing)
-│   └── .folders.json   colours given to notes folders (folder path → #rrggbb)
+│   ├── .folders.json   colours given to notes folders (folder path → #rrggbb)
+│   └── .private.json   private notes folders (folder path → {hidden})
 ├── notes-history.git/  every version of the notes' text (Git; its work tree is notes/)
 ├── .notes-history.git.lock   taken by the app and the MCP server in turn while recording
 ├── notes_index.db      links, tags, headings and search index of the notes (derived)
@@ -130,6 +131,7 @@ All SQL for items lives in the `library/` package. HTTP endpoints never build qu
 | `tags` | tag | `name` is unique, case-insensitive (`COLLATE NOCASE`). `color` is optional. |
 | `paper_tags` | tag on an item | Primary key `(paper_id, tag_id)`. |
 | `smart_folders` | saved search | `query` and `mode` (`basic`, `all` or `fulltext`, default `all`). |
+| `private_folders` | private folder | `folder_id` (primary key), `hidden` (not listed while locked), `date_added`. See [private folders](features.md#private-folders) and `backend/library/private.py`; added with `CREATE TABLE IF NOT EXISTS` through `Database.add_schema`, and its rows go when their folder is deleted. |
 | `annotations` | PDF annotation | Tied to an attachment and a page; see `backend/library/annotations.py`. |
 | `annotation_migration` | converted legacy item | Marks items whose old annotation blob was converted. |
 | `tasks` | task | A tree through `parent_id`, ordered by `position`; title, Markdown body, `open`/`done`, due date; `deleted_at`/`deleted_batch` while in the trash; `updated_by` (`human`/`ai`) and `updated_agent` (the AI app, added later as a new column). See [tasks](tasks.md). |
@@ -291,7 +293,7 @@ Resetting preferences needs the same confirmation when it would change these val
 | `manifest.json` | Written first, so listing reads only the start of each archive: `created`, `reason`, `items`, `notes` and `format`. |
 | `library.db` | Copied with SQLite's online backup API, so the copy is consistent while the app writes. |
 | `settings.json` | As it is on disk, if it exists. |
-| `notes/` | Every file in the notes folder, including `attachments/`, both trashes, `.history/` and `.folders.json`. |
+| `notes/` | Every file in the notes folder, including `attachments/`, both trashes, `.history/`, `.folders.json` and `.private.json`. |
 | `notes-history.bundle` | The notes history (`git bundle --all`), when Git is installed. Restoring keeps the live history and adds the restored notes to it; the bundle rebuilds a history that was missing or empty (see [notes history](notes-history.md#backups)). |
 | `plugins.json` | As it is on disk, if it exists. |
 | `fields.db` | Copied with the backup API, if it exists. |

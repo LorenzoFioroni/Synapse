@@ -6,6 +6,7 @@ from __future__ import annotations
 from ..library import search as search_mod
 from ..library.fields import ITEM_TYPE_LABELS
 from ..library.identifiers import identifiers, norm_arxiv, norm_doi
+from ..library.private import restricted_call
 from ..library.repository import NotFound
 
 
@@ -15,6 +16,7 @@ class LibraryReader:
     def __init__(self, services):
         self._s = services
 
+    @restricted_call
     def get(self, item_id: str) -> dict | None:
         """One item with its attachments, tags and folder ids, or None."""
         try:
@@ -22,6 +24,7 @@ class LibraryReader:
         except NotFound:
             return None
 
+    @restricted_call
     def items(self, ids: list[str] | None = None) -> list[dict]:
         """Items in the library (not in the Trash); only those in ``ids`` when given."""
         items = self._s.papers.list()
@@ -30,6 +33,7 @@ class LibraryReader:
         wanted = set(ids)
         return [p for p in items if p["id"] in wanted]
 
+    @restricted_call
     def search(self, query: str, *, limit: int = 50, fulltext: bool = False) -> list[dict]:
         """Items matching ``query`` in the library's search syntax (words, "phrases", -word,
         tag:, folder:, year:, author:, has:pdf …); with ``fulltext`` also the text of PDFs."""
@@ -43,6 +47,7 @@ class LibraryReader:
         )
         return found[: max(1, int(limit))]
 
+    @restricted_call
     def find(self, *, doi: str | None = None, arxiv: str | None = None) -> dict | None:
         """The item with this DOI or arXiv id (in any of the forms the app accepts), or None."""
         want_doi, want_arxiv = norm_doi(doi), norm_arxiv(arxiv)
@@ -54,6 +59,7 @@ class LibraryReader:
                 return p
         return None
 
+    @restricted_call
     def citation_graph(self) -> dict:
         """Stored citation graph, with ``fetched`` item ids (including empty reference lists).
 
@@ -64,9 +70,11 @@ class LibraryReader:
         ids = {p["id"] for p in self.items()}
         return {**graph, "fetched": sorted(self._s.citations.store.fetched_ids() & ids)}
 
+    @restricted_call
     def folders(self) -> list[dict]:
         """The folder tree: each folder with its id, name and children."""
         return self._s.folders.tree()
 
+    @restricted_call
     def tags(self) -> list[dict]:
         return self._s.tags.list()

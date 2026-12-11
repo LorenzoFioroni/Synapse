@@ -12,6 +12,7 @@ from __future__ import annotations
 import requests
 
 from ..library.identifiers import norm_arxiv
+from ..library.private import restricted_call
 from ..online.http import LookupFailed
 from .errors import PluginError
 from .http import Offline
@@ -29,6 +30,7 @@ class PluginServices:
         services ask for one (Unpaywall requires it)."""
         return str(self._s.settings.get("contact_email") or "")
 
+    @restricted_call
     def lookup(self, identifier: str) -> dict:
         """A paper's metadata by DOI, arXiv id (``arXiv:2610.01234``) or ISBN, as an outside record
         (not added to the library)."""
@@ -48,6 +50,7 @@ class PluginServices:
         arx = norm_arxiv(meta.get("archive_id")) or norm_arxiv(identifier if "arxiv" in identifier.lower() else None)
         return record({**meta, "arxiv": arx})
 
+    @restricted_call
     def lookup_item(self, item_or_id: str | dict) -> tuple[dict, dict]:
         """Fetch fresh metadata for an existing item (passes DOI, arXiv id and title together)."""
         from ..online.metadata import lookup_for_item
@@ -83,10 +86,12 @@ class PluginServices:
             raise PluginError(str(e)) from e
         return refs
 
+    @restricted_call
     def match(self, refs: list[dict]) -> list[str | None]:
         """For each reference, the library item it is (by DOI, arXiv id or title and year), or None."""
         return self._s.citations.match_refs(refs)
 
+    @restricted_call
     def connections(
         self,
         papers: list[dict],
@@ -109,6 +114,7 @@ class PluginActions:
         self._s = services
         self._man = manifest
 
+    @restricted_call
     def update(self, item_id: str, changes: dict) -> dict:
         """Edit metadata through the library's validation, citation-key and event path."""
         from ..library.fields import EDITABLE_KEYS
@@ -122,6 +128,7 @@ class PluginActions:
         self._s.papers.get(item_id)
         return self._s.papers.update(item_id, changes)
 
+    @restricted_call
     def add(self, paper: dict, *, folder_id: int | None = None, tags: list[str] | None = None) -> dict:
         """Add an outside paper (a record, or a dict with ``doi`` / ``arxiv``) to the library, as the
         "+" in the app does. Returns the library item, with ``"duplicate": True`` when the paper was

@@ -39,6 +39,9 @@ export interface NoteView {
   used: number;
   /** A locked note (lockScreen.ts): never parked or kept as a draft; ``until`` is when it locks again (ms). */
   locked?: { until: number };
+  /** In a private folder (backend/library/private.py): never kept as a draft; when private folders
+   *  lock, its tab just closes. */
+  private?: boolean;
 }
 
 export const ws = {
@@ -77,6 +80,8 @@ export const noteTabs = {
   modeChanged: null as ((mode: Mode) => void) | null,
   renamed: null as ((rename: (path: string) => string) => void) | null,
   deleted: null as ((gone: (path: string) => boolean) => void) | null,
+  /** These notes may no longer be shown (private folders locked): their tabs close, the one shown too. */
+  hide: null as ((gone: (path: string) => boolean) => void) | null,
   /** PDFs of the notes folders may have been renamed: their tabs take their names. */
   retitlePdfs: null as ((titleOf: (key: string) => string | null) => void) | null,
 };

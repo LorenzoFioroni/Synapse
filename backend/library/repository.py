@@ -18,6 +18,7 @@ from ..settings import SettingsStore
 from . import citekeys
 from .db import Database, utcnow
 from .fields import DEFAULT_ITEM_TYPE, EDITABLE_KEYS, ITEM_TYPE_LABELS
+from .private import PrivateFolders
 
 log = logging.getLogger(__name__)
 
@@ -81,6 +82,43 @@ class PaperRepository:
         self.pdf_dir = Path(pdf_dir)
         self._citekey_listeners: list = []
         self._item_listeners: list = []
+        # Private folders (library/private.py): their items are left out of every read for code
+        # that may not see them. Set by Services; None: everything is seen.
+        self.private: PrivateFolders | None = None
+
+    def _hidden(self, c: sqlite3.Connection | None = None) -> set[str]:
+        return self.private.hidden_ids(c) if self.private else set()
+
+    def _private(self, c: sqlite3.Connection) -> set[str]:
+        return self.private.item_ids(c) if self.private else set()
+
+    def item_private(self, paper_id: str) -> bool:
+        """Whether the item is private, whoever asks."""
+        if not self.private:
+            return False
+        with self.db.session() as c:
+            return paper_id in self._private(c)
+
+    def file_private(self, filename: str) -> bool:
+        """Whether the file in ``pdfs/`` belongs to a private item, whoever asks."""
+        if not self.private:
+            return False
+        with self.db.session() as c:
+            private = self._private(c)
+            return bool(private) and any(r[0] in private for r in self._file_owners(c, filename))
+
+    @staticmethod
+    def _file_owners(c: sqlite3.Connection, filename: str):
+        name = os.path.basename(filename)
+        return c.execute(
+            "SELECT paper_id FROM attachments WHERE url = ? OR url LIKE ? ESCAPE '\\'",
+            (name, "%/" + name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")),
+        )
+
+    def visible(self, ids: builtins.list[str]) -> builtins.list[str]:
+        """``ids`` without the items the code running now may not see (writes leave those alone)."""
+        hidden = self._hidden()
+        return [i for i in ids if i not in hidden] if hidden else list(ids)
 
     # ------------------------------------------------------------------ reads
     def list(self, view: str = "library", leave_out: Collection[str] = ()) -> builtins.list[dict]:
@@ -99,7 +137,9 @@ class PaperRepository:
             # annotations are large and only needed by the viewer; folder_id is a legacy column
             skip = {"annotations", "folder_id", *leave_out}
             cols = ", ".join(r["name"] for r in c.execute("PRAGMA table_info(papers)") if r["name"] not in skip)
-            papers = [dict(r) for r in c.execute(f"SELECT {cols} FROM papers WHERE {where}")]
+            private = self._private(c)
+            hidden = private if private and not self.private.may_see() else set()  # type: ignore[union-attr]
+            papers = [dict(r) for r in c.execute(f"SELECT {cols} FROM papers WHERE {where}") if r["id"] not in hidden]
             atts: dict[str, list] = {}
             for r in c.execute("SELECT * FROM attachments ORDER BY id"):
                 atts.setdefault(r["paper_id"], []).append(dict(r))
@@ -111,15 +151,20 @@ class PaperRepository:
             p["attachments"] = atts.get(p["id"], [])
             p["tags"] = tags.get(p["id"], [])
             p["folder_ids"] = folders.get(p["id"], [])
+            if p["id"] in private:
+                p["private"] = True  # offline copies never keep it (docs/offline.md)
         return papers
 
     def get(self, paper_id: str) -> dict:
         with self.db.session() as c:
             row = c.execute("SELECT * FROM papers WHERE id = ?", (paper_id,)).fetchone()
-            if not row:
+            private = paper_id in self._private(c)
+            if not row or (private and not self.private.may_see()):  # type: ignore[union-attr]
                 raise NotFound(paper_id)
             p = dict(row)
             p.pop("annotations", None)
+            if private:
+                p["private"] = True
             p["attachments"] = [
                 dict(r) for r in c.execute("SELECT * FROM attachments WHERE paper_id = ? ORDER BY id", (paper_id,))
             ]
@@ -144,6 +189,13 @@ class PaperRepository:
         with self.db.session() as c:
             lib = c.execute("SELECT COUNT(*) FROM papers WHERE deleted_at IS NULL").fetchone()[0]
             trash = c.execute("SELECT COUNT(*) FROM papers WHERE deleted_at IS NOT NULL").fetchone()[0]
+            hidden = self._hidden(c)
+            if hidden:
+                marks = ",".join("?" * len(hidden))
+                gone = c.execute(
+                    f"SELECT COUNT(*), COUNT(deleted_at) FROM papers WHERE id IN ({marks})", list(hidden)
+                ).fetchone()
+                lib, trash = lib - (gone[0] - gone[1]), trash - gone[1]
         dups = sum(len(g) for g in self.duplicate_groups(library))
         return {"library": lib, "trash": trash, "duplicates": dups}
 
@@ -328,7 +380,7 @@ class PaperRepository:
             with self.db.session() as c:
                 c.execute("BEGIN IMMEDIATE")
                 row = c.execute("SELECT * FROM papers WHERE id = ?", (paper_id,)).fetchone()
-                if row is None:
+                if row is None or paper_id in self._hidden(c):
                     raise NotFound(paper_id)
                 old = row["citation_key"] or ""
                 if (
@@ -400,17 +452,20 @@ class PaperRepository:
         return out
 
     def trash(self, ids: builtins.list[str]) -> None:
+        ids = self.visible(ids)
         with self.db.session() as c:
             c.executemany("UPDATE papers SET deleted_at = ? WHERE id = ?", [(utcnow(), i) for i in ids])
         self._notify_items("item.trashed", ids)
 
     def restore(self, ids: builtins.list[str]) -> None:
+        ids = self.visible(ids)
         with self.db.session() as c:
             c.executemany("UPDATE papers SET deleted_at = NULL WHERE id = ?", [(i,) for i in ids])
         self._notify_items("item.restored", ids)
 
     def delete_permanently(self, ids: builtins.list[str]) -> builtins.list[int]:
         """Delete items, their attachment rows and files. Returns removed attachment ids."""
+        ids = self.visible(ids)
         removed = []
         with self.db.session() as c:
             for pid in ids:
@@ -427,11 +482,14 @@ class PaperRepository:
 
     def trashed_ids(self) -> builtins.list[str]:
         with self.db.session() as c:
-            return [r[0] for r in c.execute("SELECT id FROM papers WHERE deleted_at IS NOT NULL")]
+            hidden = self._hidden(c)
+            return [r[0] for r in c.execute("SELECT id FROM papers WHERE deleted_at IS NOT NULL") if r[0] not in hidden]
 
     def add_attachment(self, paper_id: str, name: str, filename: str, type_: str = "pdf") -> dict:
         with self.db.session() as c:
-            if not c.execute("SELECT 1 FROM papers WHERE id = ?", (paper_id,)).fetchone():
+            if not c.execute("SELECT 1 FROM papers WHERE id = ?", (paper_id,)).fetchone() or paper_id in self._hidden(
+                c
+            ):
                 raise NotFound(paper_id)
             cur = c.execute(
                 "INSERT INTO attachments (paper_id, name, url, type, date_added) VALUES (?, ?, ?, ?, ?)",
@@ -443,15 +501,25 @@ class PaperRepository:
     def get_attachment(self, att_id: int) -> dict:
         with self.db.session() as c:
             row = c.execute("SELECT * FROM attachments WHERE id = ?", (att_id,)).fetchone()
+            if row and row["paper_id"] in self._hidden(c):
+                row = None
         if not row:
             raise NotFound(att_id)
         return dict(row)
 
     def all_attachments(self) -> builtins.list[dict]:
         with self.db.session() as c:
-            return [dict(r) for r in c.execute("SELECT * FROM attachments")]
+            hidden = self._hidden(c)
+            return [dict(r) for r in c.execute("SELECT * FROM attachments") if r["paper_id"] not in hidden]
+
+    def file_hidden(self, filename: str) -> bool:
+        """Whether the file in ``pdfs/`` belongs to an item the code running now may not see."""
+        with self.db.session() as c:
+            hidden = self._hidden(c)
+            return bool(hidden) and any(r[0] in hidden for r in self._file_owners(c, filename))
 
     def rename_attachment(self, att_id: int, name: str) -> dict:
+        self.get_attachment(att_id)  # 404 when unknown or private
         with self.db.session() as c:
             c.execute("UPDATE attachments SET name = ? WHERE id = ?", (name, att_id))
             # the name is part of the item (searched in "all" mode), so the item changed

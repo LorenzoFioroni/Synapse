@@ -1,6 +1,7 @@
 // The notes list on the left: folders and notes as a tree, which folders are folded, the filter
 // (names, then notes whose text matches) and the selection, as row keys: 'n:<path>' for notes,
 // 'f:<path>' for folders, 'p:<path>' for PDFs.
+import { privateStatus } from '../../privateWatch.js';
 import { api } from '../../api.js';
 import { icon } from '../../icons.js';
 import { OFFLINE_EVENT, offlineEnabled, offlineNow } from '../../offline.js';
@@ -133,8 +134,11 @@ export function paintTree(): void {
       const hasHits = rows.length > before + 1;
       if (filter && !hasHits) { rows.length = before; continue; }
       const k = fKey(f.path);
-      rows[before] = `<div class="nt-row folder${cls(k)}" role="treeitem" aria-expanded="${!!open}" aria-selected="${sel.has(k)}" data-folder="${escapeHtml(f.path)}" data-drop-folder="${escapeHtml(f.path)}" draggable="true" style="--d:${depth}">
-          <span class="twisty ${open ? 'open' : ''}">${icon('chevron', 'icon-sm')}</span><span class="nt-folder-icon"${colorStyle(f.path)}>${icon('folder')}</span><span class="nm">${escapeHtml(f.name)}</span></div>`;
+      // a private notes folder (backend/notes/private_folders.py): locked, nothing inside it is listed
+      const pv = ws.overview.private_folders?.[f.path];
+      const mark = pv ? `<span class="nt-lock" title="${pv.locked ? 'Private, locked: click to unlock' : `Private${pv.hidden ? ', hidden while locked' : ''}`}">${icon(pv.locked ? 'lock' : 'unlock', 'icon-sm')}</span>` : '';
+      rows[before] = `<div class="nt-row folder${pv ? ' private' : ''}${pv?.locked ? ' locked' : ''}${cls(k)}" role="treeitem" aria-expanded="${!!open}" aria-selected="${sel.has(k)}" data-folder="${escapeHtml(f.path)}" data-drop-folder="${escapeHtml(f.path)}" draggable="${pv?.locked ? 'false' : 'true'}" style="--d:${depth}">
+          <span class="twisty ${open ? 'open' : ''} ${pv?.locked ? 'none' : ''}">${icon('chevron', 'icon-sm')}</span><span class="nt-folder-icon"${colorStyle(f.path)}>${icon('folder')}</span><span class="nm">${escapeHtml(f.name)}</span>${mark}</div>`;
     }
     for (const p of node.pdfs) {
       if (filter && !p.name.toLowerCase().includes(filter)) continue;
@@ -152,6 +156,8 @@ export function paintTree(): void {
     }
   };
   walk(buildTree(), 0);
+  const lock = ws.root.querySelector<HTMLElement>('.notes-tree-head [data-act="lock-private"]');
+  if (lock) lock.hidden = !privateStatus()?.unlocked || !Object.keys(ws.overview.private_folders || {}).length;
   el.innerHTML = rows.join('') || (filter ? '' : '<div class="side-empty">No notes yet. Create one with <b>+</b>, or drop PDFs here.</div>');
   // Only what can be seen stays selected, so Delete never takes hidden notes with it.
   const shown = new Set(visibleKeys());

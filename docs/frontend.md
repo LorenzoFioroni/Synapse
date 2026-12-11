@@ -169,6 +169,12 @@ General keeps appearance and item behaviour; the Notes section owns `notes_enabl
 `notes_math_physics`, `notes_math_macros`, `notes_export_author` and `notes_lock_minutes`, and the
 password for [locked notes](notes.md#locked-notes) (kept in `auth.db`, not a setting). Keys, values, defaults and immediate saving stay
 unchanged; there is no settings migration. Notes preferences remain reachable when Notes is off.
+Settings → Library has `private_lock_minutes` and `private_lock_on_hide` for
+[private folders](features.md#private-folders): `views/privateFolders.ts` (making a folder
+private, the unlock dialog, what the page does when they lock) and `privateWatch.ts` (shared with
+the PDF viewer: reporting use, the unlock running out, locking when out of sight, and telling the
+other windows through the `synapse-private` BroadcastChannel). The unlock form is
+`renderUnlockForm` in `views/notes/lockScreen.ts`, shared with locked notes.
 
 `settings/search.ts` owns filtering and its observer lifecycle. Search settings matches all query
 words against section labels and help text, ignoring case and accents. Built-in sections and

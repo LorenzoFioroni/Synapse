@@ -5,6 +5,7 @@
 import '../offline.js';
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask, TextLayer } from 'pdfjs-dist';
 import { startPresence } from '../presence.js';
+import { onPrivateChange, watchPrivate } from '../privateWatch.js';
 import { startPosition } from './lastRead.js';
 import { initPdfSearch } from './search.js';
 
@@ -34,7 +35,10 @@ if (titleParam) {
   t.title = titleParam;
 }
 
-if (!pdfUrl) {
+if (urlParams.get('locked')) {
+  document.title = 'Locked — Synapse';
+  document.getElementById('pdf-container')!.innerHTML = '<h2 style="color:white;">This PDF is in a private folder, which locked. Open it again from Synapse after unlocking.</h2>';
+} else if (!pdfUrl) {
   document.getElementById('pdf-container')!.innerHTML = '<h2 style="color:white;">No PDF file specified.</h2>';
 } else {
   initPdf(pdfUrl);   // annotations are loaded by annotations.ts
@@ -620,3 +624,12 @@ function initPdf(pdfUrl: string): void {
 }
 
 startPresence();   // a viewer in a browser tab of its own counts as an open window
+
+// Private folders: reading counts as using Synapse, and a private paper's PDF goes away when they lock.
+watchPrivate();
+onPrivateChange((now, before) => {
+  if (!pdfUrl || now.unlocked || !before?.unlocked) return;
+  fetch('/api/private/gone', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pdfs: [pdfUrl] }) })
+    .then((r) => r.json()).then((r: { pdfs?: string[] }) => { if (r.pdfs?.length) location.replace('/viewer.html?locked=1'); })
+    .catch(() => null);
+});

@@ -18,6 +18,8 @@ import { copyBibtex, copyKeys, deleteAttachment, itemMenu, pickFiles, renameAtta
 import { openMetadataReview } from '../views/metadataReview.js';
 import { addSelectionToFolder, editTagsDialog, pickFolder } from '../views/organizeDialogs.js';
 import { fetchReferencesBulk } from '../views/referencesSection.js';
+import { lockPrivate, openLockedFolder, unlockPrivateDialog } from '../views/privateFolders.js';
+import { privateStatus } from '../privateWatch.js';
 import { familyNames } from './model.js';
 import { readerScreen } from './reader.js';
 import { type Screen, back, push } from './shell.js';
@@ -95,7 +97,7 @@ export function libraryScreen(): Screen {
         const chip = (view: string, label: string, extra = '') => `<button class="ph-chip${state.view === view ? ' on' : ''}" data-view="${esc(view)}" role="listitem">${extra}${esc(label)}</button>`;
         el.querySelector('.ph-chips')!.innerHTML = [
           chip('library', `All ${state.counts.library ?? ''}`.trim()),
-          ...folderTree().filter((f) => f.depth === 0 || state.view === `folder:${f.id}`).map((f) => chip(`folder:${f.id}`, f.name, icon('folder'))),
+          ...folderTree().filter((f) => f.depth === 0 || state.view === `folder:${f.id}`).map((f) => chip(`folder:${f.id}`, f.name, icon(f.locked ? 'lock' : 'folder'))),
           ...state.sidebar.smart.map((s) => chip(`smart:${s.id}`, s.name, icon('smartFolder'))),
           ...[...state.tagFilter].map((t) => `<button class="ph-chip on tag" data-tag="${esc(t)}">#${esc(t)} ${icon('close')}</button>`),
         ].join('');
@@ -134,7 +136,11 @@ export function libraryScreen(): Screen {
         const row = t.closest<HTMLElement>('.ph-row[data-id]');
         if (row) { push(itemScreen(row.dataset.id!)); return; }
         const chip = t.closest<HTMLElement>('.ph-chip[data-view]');
-        if (chip) { A.setView(chip.dataset.view!); void A.loadItems({ keepSelection: false }); return; }
+        if (chip) {
+          const locked = folderById(chip.dataset.view!.startsWith('folder:') ? chip.dataset.view!.slice(7) : null)?.locked;
+          if (locked) { void openLockedFolder(Number(chip.dataset.view!.slice(7))); return; }
+          A.setView(chip.dataset.view!); void A.loadItems({ keepSelection: false }); return;
+        }
         const tag = t.closest<HTMLElement>('.ph-chip[data-tag]');
         if (tag) { A.toggleTagFilter(tag.dataset.tag!); return; }
         const act = t.closest<HTMLElement>('[data-act]')?.dataset.act;
@@ -189,8 +195,9 @@ function foldersMenu(): void {
     { label: 'Duplicate Items', icon: 'copy', checked: state.view === 'duplicates', run: () => go('duplicates') },
     { label: `Trash${state.counts.trash ? ` (${state.counts.trash})` : ''}`, icon: 'trash', checked: state.view === 'trash', run: () => go('trash') },
     folderTree().length ? { section: 'Folders' } : null,
-    ...folderTree().map((f) => ({ label: `${'  '.repeat(f.depth)}${f.name}`, checked: state.view === `folder:${f.id}`, run: () => go(`folder:${f.id}`) })),
+    ...folderTree().map((f) => ({ label: `${'  '.repeat(f.depth)}${f.name}`, icon: f.private ? (f.locked ? 'lock' : 'unlock') : undefined, checked: state.view === `folder:${f.id}`, run: () => (f.locked ? openLockedFolder(f.id) : go(`folder:${f.id}`)) })),
     state.view.startsWith('folder:') ? folderOfflineEntry(Number(state.view.slice(7))) : null,
+    privateStatus()?.unlocked ? { label: 'Lock Private Folders', icon: 'lock', run: lockPrivate } : { label: 'Unlock Private Folders…', icon: 'unlock', run: () => unlockPrivateDialog() },
     state.sidebar.smart.length ? { section: 'Smart folders' } : null,
     ...state.sidebar.smart.map((s) => ({ label: s.name, checked: state.view === `smart:${s.id}`, run: () => go(`smart:${s.id}`) })),
     state.sidebar.tags.length ? { section: 'Show only papers tagged' } : null,
@@ -397,7 +404,7 @@ async function onItemClick(e: MouseEvent, it: Item, el: HTMLElement): Promise<vo
     const a = it.attachments?.find((x) => String(x.id) === attMenu.dataset.attMenu);
     if (a && !it.deleted_at) openMenu([
       { label: 'Rename…', icon: 'edit', run: () => renameAttachment(a) },
-      offlineMenuEntry([a]),
+      it.private ? null : offlineMenuEntry([a]),
       'sep',
       { label: 'Delete Attachment', icon: 'trash', danger: true, run: () => deleteAttachment(a) },
     ], attMenu);

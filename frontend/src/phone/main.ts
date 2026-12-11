@@ -4,6 +4,7 @@
 import * as A from '../actions.js';
 import { api } from '../api.js';
 import { initChanges } from '../changes.js';
+import { initPrivateFolders } from '../views/privateFolders.js';
 import { captures } from '../extend.js';
 import { icon } from '../icons.js';
 import { initNotifications, openCenter, unreadNotifications } from '../notifications/center.js';
@@ -59,6 +60,7 @@ export async function bootPhone(): Promise<void> {
   wireEvents();
   try { await A.loadItems(); } finally { finishStartup(); }
   initChanges();
+  initPrivateFolders();   // private folders: unlocking, locking again, and what shows then
   void initPluginHost();
   watchUpdates();
   window.zcPhone = { tab: currentTab, select: selectTab };   // for tests

@@ -53,6 +53,15 @@ by every save made online and by the background save. **Locked notes are never k
 answers as locked is forgotten. A green dot in the notes list marks a kept note; offline, notes not
 kept are dimmed and opening one says so.
 
+**Nothing private is kept** either ([private folders](features.md#private-folders)): papers in
+private folders (marked `private` in the library's answers) and their PDFs, notes in private notes
+folders and private papers' notes (`private` in the notes listing and in a note's answer), and the
+notes folder's private PDFs are left out of every save and of Make Available Offline, and copies
+saved before are forgotten at the next save, which runs when private folders lock or a folder is
+made private. Every answer of the API to a device that has private folders unlocked carries
+`X-Synapse-Private: 1` (files: when they are private) and `Cache-Control: no-store`; `sw.js`
+keeps no copy of such an answer, so the saved library stays the one seen while locked.
+
 The note calls of `api.ts` (`getNote`, `checkNote`, `saveNote`, `createNote`, `notes`) go through
 `notesOffline`, so the editor (`NoteSession`) and the phone work unchanged:
 

@@ -47,10 +47,14 @@ class Services:
         self.db.on_write = self._library_written
         self.papers = PaperRepository(self.db, self.settings, config.pdf_dir)
         from .library.annotations import AnnotationStore
+        from .library.private import PrivateFolders
 
+        # Private folders: their items exist only for devices that unlocked them (library/private.py).
+        self.private = PrivateFolders(self.db, lambda: 60 * int(self.settings.get("private_lock_minutes") or 5))
+        self.papers.private = self.private
         self.annotations = AnnotationStore(self.db)
-        self.folders = FolderRepository(self.db)
-        self.tags = TagRepository(self.db)
+        self.folders = FolderRepository(self.db, self.private)
+        self.tags = TagRepository(self.db, self.private)
         self.smart = SmartFolderRepository(self.db)
         self.fulltext = FulltextIndex(config.fulltext_db_path)
         self.indexer = Indexer(self.papers, self.fulltext)
@@ -73,6 +77,11 @@ class Services:
             history_dir=config.notes_history_dir,
             pdfs=self.note_pdfs,
         )
+        # private papers' notes and private notes folders (library/private.py)
+        self.notes.hidden_keys = self.private.hidden_keys
+        self.note_service.private = self.private
+        self.notes.hidden_folders = self.note_service.hidden_folders
+        self.note_pdfs.hidden = self.note_service.in_hidden_folder
         self.note_service.grants.timeout = lambda: 60 * int(self.settings.get("notes_lock_minutes") or 10)
         self.note_service.history.on_tick = self.sync_external_notes
         self.note_service.history.on_commit = lambda: self.changes.record({"history"})

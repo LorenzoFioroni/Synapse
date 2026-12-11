@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 
 from ..library.fields import first_author
+from ..library.private import nobody as private_nobody
 from ..library.repository import NotFound
 from ..notes.locks import NoteLocked, no_viewer
 from ..notes.parser import parse
@@ -56,8 +57,8 @@ def _text(value, what: str, limit: int) -> str:
 
 def build(prompt, context, *, notes, papers) -> tuple[str, str]:
     """(prompt, system) for a question. ``notes`` is the NotesService, ``papers`` the PaperRepository.
-    Built without the page's unlocked notes: a locked note is never sent to an AI app."""
-    with no_viewer():
+    Built without the page's unlocked notes and private folders: neither is ever sent to an AI app."""
+    with no_viewer(), private_nobody():
         return _build(prompt, context, notes=notes, papers=papers)
 
 
