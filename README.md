@@ -115,6 +115,10 @@ and sizes remain remembered per device. With the Select tool, select text and cl
 Underline (or press H or U) to mark it without switching tools. Click an annotation with Select, or with the tool
 that made it, to recolour or delete it; highlighted words stay selectable.
 
+The viewer's Download and Print buttons save or print the PDF itself; Cmd/Ctrl+P prints the open
+PDF, not the app around it (annotations are not included). On Safari and iOS, Print opens the PDF
+in a tab of its own to print from there. Each attachment in the item pane has its own Download button.
+
 Notes edited in another program are detected every 30 seconds while Synapse is running.
 Lists and backlinks refresh automatically; an open note reloads if clean, or offers the
 conflict dialog while preserving unsaved text. This also works without Git history. A note
@@ -510,6 +514,7 @@ python tests/e2e/notes_checklist.py      # editor, saving, conflicts, files
 python tests/e2e/render_checklist.py     # live preview and read mode (tests/e2e/kitchen-sink.md)
 python tests/e2e/links_checklist.py      # autocomplete, citation cards, side panels, item pane
 python tests/e2e/library_checklist.py    # key rename, notes in search, quote/snapshot from the PDF viewer
+python tests/e2e/pdf_file_actions_checklist.py   # PDF Download/Print buttons, Cmd/Ctrl+P prints the PDF only
 python tests/e2e/citation_spot_checklist.py  # a quote's / snapshot's citation opens the PDF at that spot and flashes it
 python tests/e2e/usability_checklist.py  # multi-select, Delete + Undo, folders, Back/Forward, item-list markers
 python tests/e2e/viewer_links_checklist.py  # PDF links: jump, hover preview, Back/Forward in the viewer

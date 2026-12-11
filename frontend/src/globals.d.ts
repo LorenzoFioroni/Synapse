@@ -13,6 +13,10 @@ export interface ZcViewer {
   renderedPages?(): number[];
   /** Open the PDF's own full-document text search (also called from the app shell). */
   find?(): void;
+  /** Print the PDF itself, not the viewer's page (fileActions.ts; also called from the app shell). */
+  print?(): Promise<void>;
+  /** Download the PDF (fileActions.ts). */
+  download?(): Promise<void>;
 }
 
 /** The app's tabs (tabs/tabs.ts), called by a viewer inside one of them (viewer/inTab.ts) and

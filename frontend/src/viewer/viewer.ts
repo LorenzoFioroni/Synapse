@@ -6,6 +6,7 @@ import '../offline.js';
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask, TextLayer } from 'pdfjs-dist';
 import { startPresence } from '../presence.js';
 import { onPrivateChange, watchPrivate } from '../privateWatch.js';
+import { initFileActions } from './fileActions.js';
 import { startPosition } from './lastRead.js';
 import { initPdfSearch } from './search.js';
 
@@ -58,6 +59,7 @@ function initPdf(pdfUrl: string): void {
   window.zcViewer = { get pdfDoc() { return pdfDoc; }, get scale() { return scale; }, container };
   const search = initPdfSearch(container, () => pdfDoc);
   window.zcViewer.find = search.open;
+  initFileActions();
 
   // Observer to update current page number
   const pageObserver = new IntersectionObserver((entries) => {
