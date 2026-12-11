@@ -2,7 +2,7 @@
 // pane: renaming and deleting attachments, copying citation keys, picking files.
 import * as A from '../../actions.js';
 import { itemActions } from '../../extend.js';
-import { type ApiError, api, openAttachment, openPdfInNewWindow } from '../../api.js';
+import { type ApiError, api, fileUrl, openAttachment, openPdfInNewWindow } from '../../api.js';
 import { offlineMenuEntry, pdfsOf } from '../../offlineSync.js';
 import { openNewWindow } from '../../windows.js';
 import { currentFolderId, emit, folderById, selectedItems, state } from '../../store.js';
@@ -10,7 +10,7 @@ import { promptDialog } from '../../ui/dialog.js';
 import { type MenuEntry, openMenu } from '../../ui/menu.js';
 import { toast, toastError } from '../../ui/toast.js';
 import type { Attachment, Item } from '../../types.js';
-import { copyText, modLabel, plural } from '../../util.js';
+import { copyText, downloadUrl, modLabel, pdfFileName, plural } from '../../util.js';
 import { openExport } from '../exportDialog.js';
 import { openMetadataReview } from '../metadataReview.js';
 import { fetchReferencesBulk } from '../referencesSection.js';
@@ -130,11 +130,16 @@ export function attachmentMenu(it: Item | undefined, attId: string | undefined, 
     { label: 'Open', icon: 'open', run: () => openAttachment(it, att) },
     { label: 'Open in New Window', icon: 'newWindow', run: () => openPdfInNewWindow(it, att) },
     { label: 'Rename…', icon: 'edit', run: () => renameAttachment(att) },
-    { label: 'Download', icon: 'download', run: () => { const a = document.createElement('a'); a.href = `/pdfs/${encodeURIComponent(att.url)}`; a.download = att.name || 'file.pdf'; a.click(); } },
+    { label: 'Download', icon: 'download', run: () => downloadAttachment(att) },
     offlineMenuEntry([att]),
     'sep',
     { label: 'Delete Attachment', icon: 'trash', danger: true, run: () => deleteAttachment(att) },
   ], at);
+}
+
+/** Save an attachment's PDF to the computer, named after the attachment. */
+export async function downloadAttachment(att: Attachment): Promise<void> {
+  try { await downloadUrl(fileUrl(att), pdfFileName(att.name)); } catch (e) { toastError(e); }
 }
 
 export async function renameAttachment(att: Attachment): Promise<void> {

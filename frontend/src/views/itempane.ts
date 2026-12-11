@@ -8,7 +8,7 @@ import { openMenu } from '../ui/menu.js';
 import { toast, toastError } from '../ui/toast.js';
 import { copyText, debounce, escapeHtml, formatDate, plural, shortAuthors, storage, store } from '../util.js';
 import { openExport } from './exportDialog.js';
-import { copyKeys, deleteAttachment, pickFiles, renameAttachment } from './itemlist/menus.js';
+import { copyKeys, deleteAttachment, downloadAttachment, pickFiles, renameAttachment } from './itemlist/menus.js';
 import { openMetadataReview } from './metadataReview.js';
 import { confirmKeyChange } from './notes/rekeyDialog.js';
 import { fetchReferencesBulk, fillReferences } from './referencesSection.js';
@@ -263,6 +263,7 @@ function renderItem(it: Item): void {
       <div class="att" data-att="${a.id}" title="Open ${escapeHtml(a.name)}">${icon('pdf')}
         <div style="flex:1;min-width:0"><div class="att-name">${escapeHtml(a.name || 'Attachment')}</div>
         <div class="att-meta">PDF · added ${escapeHtml(formatDate(a.date_added))}</div></div>
+        <button class="icon-btn" data-att-download="${a.id}" title="Download PDF" aria-label="Download ${escapeHtml(a.name || 'PDF')}">${icon('download', 'icon-sm')}</button>
         <button class="icon-btn" data-att-menu="${a.id}" title="More">${icon('drag', 'icon-sm')}</button></div>`).join('')}</div>
     ${trash ? '' : `<div class="att-drop" data-tool="add-pdf">${icon('paperclip', 'icon-sm')} Drop a PDF here or click to attach</div>`}`;
 
@@ -601,14 +602,19 @@ async function handleClick(e: MouseEvent): Promise<void> {
   if (!t) {
     const att = target.closest<HTMLElement>('.att');
     const menuBtn = target.closest<HTMLElement>('[data-att-menu]');
+    const downloadBtn = target.closest<HTMLElement>('[data-att-download]');
     const atts = it2.attachments || [];
-    if (menuBtn) {
+    if (downloadBtn) {
+      const a = atts.find((x) => String(x.id) === downloadBtn.dataset.attDownload);
+      if (a) void downloadAttachment(a);
+    } else if (menuBtn) {
       const a = atts.find((x) => String(x.id) === menuBtn.dataset.attMenu);
       if (!a) return;
       openMenu([
         { label: 'Open', icon: 'open', run: () => openAttachment(it2, a) },
         { label: 'Open in New Window', icon: 'newWindow', run: () => openPdfInNewWindow(it2, a) },
         { label: 'Rename…', icon: 'edit', run: () => renameAttachment(a) },
+        { label: 'Download', icon: 'download', run: () => downloadAttachment(a) },
         'sep',
         { label: 'Delete Attachment', icon: 'trash', danger: true, run: () => deleteAttachment(a) },
       ], menuBtn);

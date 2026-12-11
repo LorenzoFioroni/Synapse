@@ -454,6 +454,13 @@ and for a selected annotation; `annotations/textMarks.ts` highlights and underli
 tool's colours and size. `inTab.ts` and `jumpHistory.ts` are for a viewer inside one of the app's
 tabs (see [the app window](desktop.md)).
 
+`fileActions.ts` owns **Download** and **Print**: the toolbar buttons and Cmd/Ctrl+P (also
+forwarded by the app shell when a PDF tab is active, so the app's page is never printed). Both use
+the bytes pdf.js has loaded, so they work offline. Print loads the PDF into a hidden frame and prints
+that frame; Safari and iOS cannot print a framed PDF, so there the PDF opens in a tab of its own.
+The original file is printed, without the app's annotations. The item pane's attachment rows have
+their own Download button (`downloadAttachment` in `views/itemlist/menus.ts`).
+
 `search.ts` owns **Find in PDF**: the toolbar button, Cmd/Ctrl+F (also forwarded by the app shell
 when a PDF tab is active), Enter/Shift+Enter, Cmd/Ctrl+G/Shift+G, previous/next with wrap, Escape,
 match case and whole words. `searchModel.ts` extracts pages one at a time through pdf.js and caches

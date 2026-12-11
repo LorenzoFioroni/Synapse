@@ -103,6 +103,21 @@ export function downloadBlob(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
+/** A file name for a PDF: ``name`` (an attachment's name or a title) without characters file
+ *  systems refuse, ending in .pdf. */
+export function pdfFileName(name: string | null | undefined): string {
+  const base = String(name || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 150) || 'document';
+  return /\.pdf$/i.test(base) ? base : `${base}.pdf`;
+}
+
+/** Download the file at ``url`` (same origin) as ``filename``. Fetched first, so a PDF saved for
+ *  offline use comes from the service worker's copy when there is no network. */
+export async function downloadUrl(url: string, filename: string): Promise<void> {
+  const res = await fetch(url, { credentials: 'same-origin' });
+  if (!res.ok) throw new Error(`Download failed (${res.status})`);
+  downloadBlob(await res.blob(), filename);
+}
+
 /* --------------------------------------------------------- word diff */
 function tokens(s: unknown): string[] { return String(s ?? '').match(/\s+|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu) || []; }
 

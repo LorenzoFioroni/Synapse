@@ -339,6 +339,11 @@ function initShortcuts() {
       const viewer = activePdfWindow()?.zcViewer;
       if (viewer?.find) { e.preventDefault(); viewer.find(); return; }
     }
+    // A PDF tab prints the PDF, not the app around it.
+    if (!settingsOpen() && modKey(e) && !e.shiftKey && !e.altKey && k === 'p') {
+      const viewer = activePdfWindow()?.zcViewer;
+      if (viewer?.print) { e.preventDefault(); if (!e.repeat) void viewer.print(); return; }
+    }
     if (pageOpen() && !settingsOpen() && ((modKey(e) && ['n', 'i', 'e', 'f'].includes(k)) || (e.key === '/' && !typing))) closePage();   // library actions leave the page
     if (modKey(e) && e.shiftKey && k === 'l' && state.settings.notes_enabled !== false) { e.preventDefault(); switchWorkspace(); return; }
     if (tasksPage.isOpen() && !settingsOpen()) {
