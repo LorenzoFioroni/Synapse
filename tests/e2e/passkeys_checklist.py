@@ -120,6 +120,13 @@ async def authenticator(page):
     return cdp, res["authenticatorId"]
 
 
+APP_WINDOW_WITHOUT_FOCUS = """() => {
+  window.__matchMedia = window.matchMedia;
+  window.matchMedia = (q) => (q.includes('display-mode: standalone') ? { matches: true, media: q } : window.__matchMedia(q));
+  document.hasFocus = () => false;
+}"""
+
+
 async def fill_prompt(page, value):
     await page.wait_for_selector(".dialog input")
     await page.fill(".dialog input", value)
@@ -185,9 +192,16 @@ async def main():
             await mac.wait_for_selector("[data-passkey-add]")
             desc = await mac.text_content("[data-passkeys-desc]")
             check("Settings → Devices offers to add a passkey for this name", f"https://{NAME}" in desc, desc[-60:])
+            # as in an installed app window that the passkey prompt left without the focus (macOS)
+            await mac.evaluate(APP_WINDOW_WITHOUT_FOCUS)
+            fronts = []
+            mac.on("request", lambda r: fronts.append(r) if r.url.endswith("/api/window/front") else None)
             await mac.click("[data-passkey-add]")
             await fill_prompt(mac, "Jane's passkey")
             ok = await wait_for(lambda: mac.evaluate("() => !!document.querySelector('[data-passkey]')"))
+            await wait_for(lambda: asyncio.sleep(0, bool(fronts)), timeout=3)
+            await mac.evaluate("() => { window.matchMedia = window.__matchMedia; delete document.hasFocus; }")
+            check("after the passkey prompt the app window asks to be shown again", len(fronts) == 1, len(fronts))
             row = await mac.text_content("[data-passkey]") if ok else ""
             check("the passkey is added and listed", ok and "Jane's passkey" in row and NAME in row, row.strip()[:80])
             await mac.eval_on_selector("#set-devices", "e => e.scrollIntoView({ block: 'start' })")

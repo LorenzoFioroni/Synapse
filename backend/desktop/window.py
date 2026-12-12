@@ -138,6 +138,17 @@ def _detached(cmd: list[str]) -> None:
     subprocess.Popen(cmd, **kw)  # noqa: S603
 
 
+def show_installed_app(url: str) -> bool:
+    """Bring the installed Synapse app for ``url`` (macOS) to the front, its minimized windows
+    included. Opening a running app asks it to show its windows again, as a click on its Dock icon
+    does, without opening another one. False when there is no such app here."""
+    app = installed_app(url) if sys.platform == "darwin" else None
+    if app is None:
+        return False
+    _detached(["open", str(app)])
+    return True
+
+
 def open_window(url: str) -> str:
     """Open Synapse at ``url`` in a window of its own. Says how, for the log."""
     if sys.platform == "darwin" and (app := installed_app(url)):

@@ -3,6 +3,7 @@
 // Synapse. The server answers such a request with 403 and ``confirm: true``; the app then asks the
 // browser for the passkey and tries once more. See backend/access/confirm.py.
 import { api, ApiError } from '../../api.js';
+import { passkeyPrompt } from '../../access/passkeyPrompt.js';
 import { withPendingStatus } from '../../ui/pending.js';
 
 export function b64url(buf: ArrayBuffer): string {
@@ -32,9 +33,9 @@ export async function confirmWithPasskey(): Promise<boolean> {
     const o = await api.confirmOptions();
     let cred: PublicKeyCredential | null;
     try {
-      cred = await navigator.credentials.get({ publicKey: {
+      cred = await passkeyPrompt(() => navigator.credentials.get({ publicKey: {
         challenge: fromB64url(o.challenge), rpId: o.rpId, allowCredentials: [],
-        userVerification: o.userVerification, timeout: o.timeout } }) as PublicKeyCredential | null;
+        userVerification: o.userVerification, timeout: o.timeout } })) as PublicKeyCredential | null;
     } catch (e) {
       if ((e as Error).name === 'NotAllowedError') return false;   // cancelled, or no passkey here
       throw e;

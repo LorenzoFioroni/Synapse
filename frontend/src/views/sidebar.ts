@@ -4,9 +4,10 @@
 //
 // Drag & drop: drop items on a folder to add them to it (an item can be in several
 // folders; hold Shift while dropping to move them out of the folder being viewed),
-// on a tag to tag them, on Trash to delete them. Drag a folder onto another to nest it, or onto the
-// "Folders" heading to move it to the top level. PDFs dropped on a folder are
-// added as new items in that folder.
+// on a tag to tag them, on Trash to delete them. Drag a folder onto another to nest it, onto the
+// upper or lower edge of a folder to place it before or after that one (folders keep the order
+// they are arranged in), or onto the "Folders" heading to move it to the top level. PDFs dropped
+// on a folder are added as new items in that folder.
 import { sourceBadges, todaySourceBadges } from '../ui/sourceBadges.js';
 import * as A from '../actions.js';
 import { badges, navigation, pages } from '../extend.js';
@@ -17,7 +18,7 @@ import { PALETTE, colorName } from '../ui/colors.js';
 import { folderOfflineEntry } from '../offlineSync.js';
 import { openMenu } from '../ui/menu.js';
 import { toastError } from '../ui/toast.js';
-import type { Counts, Tag } from '../types.js';
+import type { Counts, Folder, Tag } from '../types.js';
 import { escapeHtml, modLabel, plural, storage, store } from '../util.js';
 import { openNewWindow } from '../windows.js';
 import { openExport } from './exportDialog.js';
@@ -282,12 +283,17 @@ function onContextMenu(e: MouseEvent): void {
     }
     const own = !!folder.private;
     const inside = !own && inPrivate(folder.id);   // a subfolder of a private folder is private with it
+    const siblings = siblingsOf(folder);
+    const index = siblings.findIndex((x) => x.id === folder.id);
     openMenu([
       { label: 'Open in New Window', icon: 'newWindow', run: () => openNewWindow({ view: `folder:${folder.id}` }) },
       'sep',
       { label: 'New Subfolder', icon: 'folderPlus', run: () => newFolder(folder.id) },
       { label: 'Rename…', icon: 'edit', run: () => startRename(folder.id) },
       folder.parent_id ? { label: 'Move to Top Level', icon: 'arrowLeft', run: () => A.moveFolder(folder.id, null) } : null,
+      { label: 'Move Up', icon: 'chevronUp', disabled: index <= 0, run: () => A.moveFolder(folder.id, folder.parent_id, siblings[index - 1].id) },
+      { label: 'Move Down', icon: 'chevronDown', disabled: index >= siblings.length - 1, run: () => A.moveFolder(folder.id, folder.parent_id, siblings[index + 2]?.id ?? null) },
+      { label: 'Sort Folders Here A–Z', icon: 'sort', disabled: siblings.length < 2, run: () => A.sortFolders(folder.parent_id) },
       'sep',
       { label: 'Save Folder as Smart Folder…', icon: 'smartFolder', run: () => smartFolderDialog(null, { name: folder.name, query: `folder:"${folderPathString(folder.id)}"` }) },
       { label: 'Export Folder…', icon: 'export', run: async () => { A.setView(`folder:${folder.id}`); await A.loadItems(); openExport(state.items.map((i) => i.id)); } },
@@ -329,6 +335,26 @@ function onContextMenu(e: MouseEvent): void {
     openMenu([{ label: 'Empty Trash…', icon: 'trash', danger: true, disabled: !state.counts.trash, run: A.emptyTrash }], at);
   }
 }
+
+/** The folders beside ``f`` (the same parent, ``f`` included), in their order. */
+function siblingsOf(f: Folder): Folder[] {
+  return folderTree().filter((x) => (x.parent_id ?? null) === (f.parent_id ?? null));
+}
+
+/** Where a folder dragged over the folder row ``row`` would go: before or after it near its upper
+ *  or lower edge, otherwise into it. An open folder with subfolders takes the lower edge as "into",
+ *  since what follows it there are its subfolders. */
+function folderDropPlace(row: HTMLElement, e: DragEvent): 'before' | 'after' | 'into' {
+  const r = row.getBoundingClientRect();
+  const y = (e.clientY - r.top) / (r.height || 1);
+  if (y < 0.3) return 'before';
+  const f = folderById(row.dataset.folder);
+  const showsChildren = !!f && state.openFolders.has(f.id) && state.sidebar.folders.some((x) => x.parent_id === f.id);
+  return y > 0.7 && !showsChildren ? 'after' : 'into';
+}
+
+const clearDropMarks = () => root.querySelectorAll('.dragging, .drop-target, .drop-before, .drop-after')
+  .forEach((x) => x.classList.remove('dragging', 'drop-target', 'drop-before', 'drop-after'));
 
 function folderPathString(id: number): string {
   const names: string[] = [];
@@ -402,17 +428,21 @@ function bindDnD(): void {
     e.dataTransfer.effectAllowed = 'move';
     f.classList.add('dragging');
   });
-  root.addEventListener('dragend', () => root.querySelectorAll('.dragging, .drop-target').forEach((x) => x.classList.remove('dragging', 'drop-target')));
+  root.addEventListener('dragend', clearDropMarks);
   root.addEventListener('dragover', (e) => {
     const kind = dragKind(e);
     const target = dropAt(e);
-    root.querySelectorAll('.drop-target').forEach((x) => { if (x !== target) x.classList.remove('drop-target'); });
+    root.querySelectorAll('.drop-target, .drop-before, .drop-after').forEach((x) => { if (x !== target) x.classList.remove('drop-target', 'drop-before', 'drop-after'); });
     if (!kind || !target || !accepts(target, kind) || !e.dataTransfer) return;
     e.preventDefault();
     e.stopPropagation();
     const moving = kind === 'items' && target.dataset.drop === 'folder' && e.shiftKey && currentFolderId();
     e.dataTransfer.dropEffect = kind === 'items' && ['tag', 'folder'].includes(target.dataset.drop ?? '') && !moving ? 'copy' : 'move';
-    target.classList.add('drop-target');
+    const place = kind === 'folder' && target.dataset.drop === 'folder' ? folderDropPlace(target, e) : 'into';
+    target.classList.toggle('drop-target', place === 'into');
+    target.classList.toggle('drop-before', place === 'before');
+    target.classList.toggle('drop-after', place === 'after');
+    if (place !== 'into') { clearTimeout(target._openTimer); return; }
     // hovering a collapsed folder for a moment opens it
     if (target.dataset.folder && !state.openFolders.has(Number(target.dataset.folder))) {
       clearTimeout(target._openTimer);
@@ -421,7 +451,7 @@ function bindDnD(): void {
   });
   root.addEventListener('dragleave', (e) => {
     const target = dropAt(e);
-    if (target && !target.contains(e.relatedTarget as Node | null)) { target.classList.remove('drop-target'); clearTimeout(target._openTimer); }
+    if (target && !target.contains(e.relatedTarget as Node | null)) { target.classList.remove('drop-target', 'drop-before', 'drop-after'); clearTimeout(target._openTimer); }
   });
   root.addEventListener('drop', (e) => {
     const kind = dragKind(e);
@@ -429,7 +459,8 @@ function bindDnD(): void {
     if (!kind || !target || !accepts(target, kind) || !e.dataTransfer) return;
     e.preventDefault();
     e.stopPropagation();
-    target.classList.remove('drop-target');
+    const place = kind === 'folder' && target.dataset.drop === 'folder' ? folderDropPlace(target, e) : 'into';
+    clearDropMarks();
     const d = target.dataset.drop;
     if (kind === 'items') {
       const ids: string[] = JSON.parse(e.dataTransfer.getData(ITEMS_MIME) || '[]');
@@ -443,6 +474,14 @@ function bindDnD(): void {
       if (d === 'trash') { A.select(ids); A.trashSelected(); }
     } else if (kind === 'folder') {
       const id = Number(e.dataTransfer.getData(FOLDER_MIME));
+      const over = folderById(target.dataset.folder);
+      if (place !== 'into' && over) {
+        if (id === over.id) return;
+        const siblings = siblingsOf(over).filter((x) => x.id !== id);
+        const before = place === 'before' ? over.id : siblings[siblings.findIndex((x) => x.id === over.id) + 1]?.id ?? null;
+        A.moveFolder(id, over.parent_id, before);
+        return;
+      }
       const parent = d === 'folder-root' ? null : Number(target.dataset.folder);
       if (id && id !== parent) A.moveFolder(id, parent);
     } else if (kind === 'files') {

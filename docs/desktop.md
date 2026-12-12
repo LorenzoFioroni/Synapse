@@ -70,6 +70,17 @@ Localhost is a secure browser context, so desktop installation from `http://127.
 Another device's LAN address is not: Android installation needs Synapse's trusted HTTPS `.local`
 address. The setup is in [Sync and devices](sync-and-devices.md#installation-on-a-phone-or-tablet).
 
+### After a passkey prompt
+
+The browser's passkey prompt (Touch ID, a password manager) can leave the installed app's window
+behind other windows or minimized once it closes, as with Chrome's app windows on macOS. Every
+passkey request of the app (unlocking locked notes or private folders, confirming an administrative
+action, adding a passkey) goes through `passkeyPrompt` (`frontend/src/access/passkeyPrompt.ts`).
+Afterwards, an installed app window (`display-mode: standalone`) that does not have the focus
+asks `POST /api/window/front`; on a page of the computer running Synapse, the server opens the
+installed app again (`show_installed_app` in `backend/desktop/window.py`), which shows its windows as
+a click on the Dock icon does. Elsewhere it answers `{"shown": false}` and does nothing.
+
 ## Stopping with the window: `--quit-when-closed`
 
 A server started with `--quit-when-closed` stops by itself, as if Ctrl+C were pressed, once no

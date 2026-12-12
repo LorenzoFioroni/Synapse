@@ -119,7 +119,10 @@ see the [README](../README.md); for code ownership, see the [architecture map](a
 - **Folders** (nested; an item can be in several folders but is stored once — a folder
   only holds a link to it), **tags** (many per item, optional colours) and **smart
   folders** (saved searches). Drag items onto a folder to add them (hold Shift to move
-  them out of the folder you're in), onto a tag to tag them. Items don't have to be in a folder: everything
+  them out of the folder you're in), onto a tag to tag them. Folders stay in the order you arrange
+  them: drag a folder onto the upper or lower edge of another to place it before or after that one
+  (onto its middle nests it), or right-click → **Move Up**, **Move Down** or **Sort Folders Here
+  A–Z**. New folders go last. Items don't have to be in a folder: everything
   is in My Library (`folder:none` finds the ones in no folder). Inside a folder, Delete
   removes items from that folder only; Cmd/Ctrl+Delete moves them to the Trash.
 - **Search filters** combine with text and can be negated with `-`:

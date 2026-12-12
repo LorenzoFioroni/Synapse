@@ -126,7 +126,7 @@ All SQL for items lives in the `library/` package. HTTP endpoints never build qu
 |---|---|---|
 | `papers` | item | Columns come from `backend/library/fields.py`: one per `Field` in `FIELDS`, plus `INTERNAL_COLUMNS`. |
 | `attachments` | attached file | `paper_id` (cascades on delete), `name` (shown to the user), `url`, `type`, `date_added`. |
-| `folders` | folder | A tree: `parent_id` points at the parent; `position` orders siblings. |
+| `folders` | folder | A tree: `parent_id` points at the parent; `position` orders siblings, as the person arranged them (`FolderRepository.update(before=…)`, `sort`); a new folder goes last. |
 | `paper_folders` | item in a folder | Primary key `(paper_id, folder_id)`. An item can be in any number of folders. |
 | `tags` | tag | `name` is unique, case-insensitive (`COLLATE NOCASE`). `color` is optional. |
 | `paper_tags` | tag on an item | Primary key `(paper_id, tag_id)`. |
@@ -212,6 +212,9 @@ In one transaction, `migrate()`:
 6. Deletes orphaned rows in `attachments`, `paper_tags` and `paper_folders`.
 7. Runs the schemas other packages registered with `Database.add_schema` (the tasks tables), so
    a restored backup from before they existed gets them.
+8. Once, while `PRAGMA user_version` is below 1 (then sets it to 1): numbers each parent's folders
+   in alphabetical order. Older versions showed folders alphabetically and kept `position` as the
+   creation order across the library, so arranged folders start from the order people saw.
 
 One conversion is too large and too risky for `migrate()`: turning the old SVG blobs in
 `papers.annotations` into rows of `annotations`. `migrate_legacy` in

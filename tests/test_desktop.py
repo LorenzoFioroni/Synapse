@@ -213,6 +213,24 @@ def test_open_window_prefers_the_installed_app_then_app_mode(monkeypatch, tmp_pa
     assert opened == ["http://127.0.0.1:8000/"]
 
 
+def test_the_installed_app_is_shown_again_on_this_computer_only(monkeypatch, tmp_path, client):
+    started = []
+    monkeypatch.setattr(window, "_detached", started.append)
+    monkeypatch.setattr(window.sys, "platform", "darwin")
+    monkeypatch.setattr(window, "installed_app", lambda url: tmp_path / "Synapse.app")
+    assert client.post("/api/window/front").get_json() == {"shown": True}
+    assert started == [["open", str(tmp_path / "Synapse.app")]]
+    # another device's page cannot raise windows on this computer
+    r = client.post("/api/window/front", environ_base={"REMOTE_ADDR": "198.51.100.8"})
+    assert r.status_code == 403
+    assert len(started) == 1
+    monkeypatch.setattr(window, "installed_app", lambda url: None)  # in a browser tab: nothing to show
+    assert client.post("/api/window/front").get_json() == {"shown": False}
+    monkeypatch.setattr(window.sys, "platform", "linux")
+    assert window.show_installed_app("http://127.0.0.1:8000/") is False
+    assert len(started) == 1
+
+
 class _Answer(BaseHTTPRequestHandler):
     body = b""
     status = 200
