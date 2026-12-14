@@ -446,7 +446,7 @@ equation). `view_page` and `snapshot` need `pypdfium2`
 ## Project layout
 
 For how the code fits together and where new code goes, see
-[`docs/architecture.md`](docs/architecture.md) (and [`CLAUDE.md`](CLAUDE.md) for the working rules).
+[`docs/architecture.md`](docs/architecture.md) (and [`AGENTS.md`](AGENTS.md) for the working rules).
 
 ```
 ./
