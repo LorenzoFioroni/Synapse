@@ -1,5 +1,6 @@
 # The image model of the Author Figurines plugin in LocalAI: FLUX.1 Kontext [dev], 4-bit GGUF
-# (about 10 GB with its text encoders and VAE; fits an 8 GB GPU). Copy this file into LocalAI's
+# (about 10 GB with its text encoders and VAE; fits an 8 GB GPU with the text encoders on the CPU
+# and the VAE tiled, the last two options). Copy this file into LocalAI's
 # models folder (localai/models/ next to compose.yaml) with the four files it names: docs/docker.md.
 # The FLUX.1 [dev] weights are under Black Forest Labs' non-commercial licence.
 name: flux-kontext
@@ -16,3 +17,5 @@ options:
 - sampler:euler
 - scheduler:simple
 - guidance:2.5
+- keep_clip_on_cpu:true
+- vae_tiling:true
