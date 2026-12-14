@@ -287,19 +287,24 @@ def test_pick_a_photo_and_make_the_figurine(client, svc, web):
     assert client.get(f"/api/plugins/{PID}/model-status").get_json()["ok"]
     client.post(f"/api/plugins/{PID}/make-now")
     st = wait_for(client, lambda s: s["authors"][0]["status"] == "made")
-    (sent,) = web.generated
+    st = wait_for(client, lambda s: s["authors"][0]["silhouette"])
+    sent, outline = web.generated
     assert sent["model"] == "flux-kontext" and sent["size"] == "944x1104" and sent["ref_images"] == [picked]
     assert sent["seed"] == 1 and "Pixar-like" in sent["prompt"] and "beard" not in sent["prompt"]
     assert client.get(f"/api/plugins/{PID}/figure/doe%7Cj").data == PNG
+    # the silhouette shown while it is locked, made from the figure
+    assert "silhouette" in outline["prompt"] and outline["ref_images"] == [base64.b64encode(PNG).decode()]
+    assert client.get(f"/api/plugins/{PID}/silhouette/doe%7Cj").data == PNG
     # again with another seed, at the next night
     client.post(f"{url}/regenerate")
     assert client.get(f"/api/plugins/{PID}/status").get_json()["authors"][0]["status"] == "confirmed"
     client.post(f"/api/plugins/{PID}/make-now")
-    wait_for(client, lambda s: s["authors"][0]["status"] == "made")
-    assert web.generated[-1]["seed"] == 2
+    wait_for(client, lambda s: s["authors"][0]["silhouette"])
+    assert [g["seed"] for g in web.generated[2:]] == [2, 2]
     # the wrong person: removed, and never picked again
     client.post(f"{url}/skip")
     assert client.get(f"/api/plugins/{PID}/figure/doe%7Cj").status_code == 400
+    assert client.get(f"/api/plugins/{PID}/silhouette/doe%7Cj").status_code == 400
     assert client.get(f"/api/plugins/{PID}/status").get_json()["authors"][0]["status"] == "rejected"
 
 
@@ -346,6 +351,10 @@ def test_a_quest_unlocks_the_figurine(client, svc, web):
     client.put("/api/notes/note", json={"path": note["path"], "text": f"See [@{key}].", "hash": note["hash"]})
     st = wait_for(client, lambda s: s["authors"][0]["unlocked_at"])
     assert st["authors"][0]["quest"]["progress"] == 1
+    card = client.get(f"{url}/card").get_json()
+    assert "Ising paper 2" in [p["title"] for p in card["papers"]]
+    assert card["notes"] == [{"path": note["path"], "title": "Reading"}] and card["note_count"] == 1
+    assert next(p for p in card["papers"] if p["title"] == "Ising paper 2")["notes"] == 1
     ms = {m["id"]: m for m in client.get(f"/api/plugins/{PID}/achievements").get_json()["milestones"]}
     assert ms["librarian_1"]["value"] == 4 and not ms["librarian_1"]["earned_at"]
     assert ms["steady_hand"]["value"] == 1  # the note was saved today

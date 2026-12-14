@@ -195,7 +195,7 @@ installed plugins under **Plugins**.
 
 These are contributed plugins, off until turned on; safe mode stops them:
 
-- **Author Figurines** (`plugins/author-figurines`, API 1.17, first part): every few days
+- **Author Figurines** (`plugins/author-figurines`, API 1.17): every few days
   (*Days between new authors*, default 7) the most influential authors of the library not picked
   yet (*Authors each time*, default 2), each with up to four candidate portrait photos. Influence is
   mostly personal: each library paper adds 1, plus 0.5 per library paper citing it and 1 per note
@@ -214,7 +214,9 @@ These are contributed plugins, off until turned on; safe mode stops them:
   image library. The night after (*Make figurines from/until*, default 03:00–06:00, this
   computer's time), FLUX.1 Kontext in LocalAI (*Image model*, default `flux-kontext`; the
   deployment's `localai` service, else *LocalAI address* on this computer) turns it into a stylized
-  3D portrait, one at a time ([Docker](docker.md#the-image-model-for-author-figurines)). **Make
+  3D portrait, one at a time ([Docker](docker.md#the-image-model-for-author-figurines)), and then
+  a silhouette of it (black on white, from the figure; the app makes the white clear and shows a
+  question mark when the result does not look like a silhouette). **Make
   Again** uses another seed; **Wrong person: remove** deletes the images and never picks the author
   again. The app notifies when photos wait for review and when a figurine is made.
   Figurines are earned: each author picked gets a **quest** on their own work, in turn *cite one of
@@ -226,6 +228,13 @@ These are contributed plugins, off until turned on; safe mode stops them:
   author at once or a gold, then holographic frame for a figurine the user chooses. Notes count
   only when saved in the app, not Claude's edits. Needs `"tasks": ["read"]` for the task milestone
   (it waits when tasks cannot be read).
+  The **Figurines** page (sidebar, and a page of its own on phones; its badge counts authors
+  waiting for review) shows the collection on shelves by rarity: unlocked figurines as their
+  portrait on a plinth, locked ones as their silhouette with the quest's progress. A figurine's
+  card (a dialog; a screen on phones) has the photo's credit, the author's papers in the library
+  and the notes citing them, a Google Scholar search, the frame upgrade, **Make again**, **Use
+  another photo** and **Wrong person: remove**; the page's second tab lists the milestones. The
+  review stays in Settings, where the page's banner leads.
 - **Citation Counts** (`plugins/citation-counts`): how often each paper is cited, from OpenAlex
   and Semantic Scholar, as a *Citations* column, a search filter (`citations:>100`, also in smart
   folders and for Claude) and a row in the item pane. New papers get their count soon after they

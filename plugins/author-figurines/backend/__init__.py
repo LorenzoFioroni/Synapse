@@ -44,6 +44,7 @@ def activate(plugin: Plugin) -> None:
     photo_dir = plugin.storage.dir / "photos"
     prepared_dir = plugin.storage.dir / "prepared"  # the picked photo, cropped to portrait.SIZE
     figure_dir = plugin.storage.dir / "figures"
+    silhouette_dir = plugin.storage.dir / "silhouettes"  # what the shelf shows while a figure is locked
 
     def serpapi_key() -> str | None:
         if plugin.settings.get("web_search") != "serpapi":
@@ -314,20 +315,38 @@ def activate(plugin: Plugin) -> None:
                 c.execute("DELETE FROM photos WHERE author = ?", (key,))
         if made:
             (prepared_dir / f"{stem}.jpg").unlink(missing_ok=True)
-            for f in figure_dir.glob(f"{stem}.*"):
-                f.unlink()
+            for folder in (figure_dir, silhouette_dir):
+                for f in folder.glob(f"{stem}.*"):
+                    f.unlink()
 
     def night() -> bool:
         return portrait.in_window(
             int(plugin.settings.get("night_start") or 0), int(plugin.settings.get("night_end") or 0)
         )
 
+    def save_image(folder, key: str, image: bytes) -> str:
+        """Write ``image`` as the author's file in ``folder`` (replacing any older one); its name."""
+        stem = photos.file_stem(key)
+        folder.mkdir(parents=True, exist_ok=True)
+        for old in folder.glob(f"{stem}.*"):
+            old.unlink()
+        name = f"{stem}{photos.ext_of(image) or '.png'}"
+        (folder / name).write_bytes(image)
+        return name
+
+    def silhouettes_waiting() -> list[dict]:
+        return db.query(
+            "SELECT key, seed, figure FROM authors WHERE status = 'made' AND unlocked_at IS NULL"
+            " AND silhouette IS NULL AND figure IS NOT NULL ORDER BY made_at"
+        )
+
     @plugin.job("make", retries=0)
     def make_job(force: bool = False) -> None:
-        """Make the portraits waiting, oldest pick first, while the night lasts (or all, ``force``)."""
+        """Make the portraits waiting, oldest pick first, then the silhouettes of the locked ones,
+        while the night lasts (or all, ``force``)."""
         base, model = portrait.server(plugin), plugin.settings.get("image_model") or "flux-kontext"
         waiting = db.query("SELECT key, seed FROM authors WHERE status = 'confirmed' ORDER BY confirmed_at")
-        if not waiting:
+        if not waiting and not silhouettes_waiting():
             return
         ok, message = portrait.status(plugin.http, base, model)
         state.set("model_status", message)
@@ -336,7 +355,7 @@ def activate(plugin: Plugin) -> None:
             return
         for row in waiting:
             if not force and not night():
-                break
+                return
             stem = photos.file_stem(row["key"])
             try:
                 image = portrait.make(
@@ -346,18 +365,34 @@ def activate(plugin: Plugin) -> None:
                 set_status(row["key"], "confirmed", error=str(e))
                 plugin.log.warning("Portrait of %s failed: %s", row["key"], e)
                 continue
-            figure_dir.mkdir(parents=True, exist_ok=True)
-            name = f"{stem}{photos.ext_of(image) or '.png'}"
-            for old in figure_dir.glob(f"{stem}.*"):
-                old.unlink()
-            (figure_dir / name).write_bytes(image)
-            set_status(row["key"], "made", figure=name, made_at=_now(), error="", notified=1)
+            name = save_image(figure_dir, row["key"], image)
+            set_status(row["key"], "made", figure=name, made_at=_now(), error="", notified=1, silhouette=None)
             plugin.jobs.enqueue("evaluate", key="evaluate")
             plugin.log.info("Portrait of %s made", row["key"])
+        # A silhouette is only a nicer "locked": one that fails is tried again the next night and
+        # the shelf shows a question mark meanwhile.
+        for row in silhouettes_waiting():
+            if not force and not night():
+                return
+            try:
+                image = portrait.make(
+                    plugin.http,
+                    base,
+                    model,
+                    (figure_dir / row["figure"]).read_bytes(),
+                    row["seed"],
+                    portrait.SILHOUETTE_PROMPT,
+                )
+            except (HttpError, OSError) as e:
+                plugin.log.warning("Silhouette of %s failed: %s", row["key"], e)
+                continue
+            name = save_image(silhouette_dir, row["key"], image)
+            with db.session() as c:
+                c.execute("UPDATE authors SET silhouette = ? WHERE key = ?", (name, row["key"]))
 
     @plugin.schedule("night", every="10m")
     def at_night() -> None:
-        if night() and db.query("SELECT 1 FROM authors WHERE status = 'confirmed' LIMIT 1"):
+        if night() and (db.query("SELECT 1 FROM authors WHERE status = 'confirmed' LIMIT 1") or silhouettes_waiting()):
             plugin.jobs.enqueue("make", key="make")
 
     def body() -> dict:
@@ -383,7 +418,7 @@ def activate(plugin: Plugin) -> None:
             c.execute("UPDATE photos SET chosen = COALESCE(id = ?, 0) WHERE author = ?", (photo_id, key))
         prepared_dir.mkdir(parents=True, exist_ok=True)
         (prepared_dir / f"{photos.file_stem(key)}.jpg").write_bytes(image)
-        set_status(key, "confirmed", confirmed_at=_now(), error="", notified=1)
+        set_status(key, "confirmed", confirmed_at=_now(), error="", notified=1, silhouette=None)
         return {"status": "confirmed"}
 
     @plugin.route("/authors/<key>/none", methods=("POST",))
@@ -407,7 +442,7 @@ def activate(plugin: Plugin) -> None:
         a = author(key)
         if not (prepared_dir / f"{photos.file_stem(key)}.jpg").is_file():
             raise PluginError(f"Pick a photo of {a['name']} first.")
-        set_status(key, "confirmed", seed=int(a["seed"] or 1) + 1, confirmed_at=_now(), error="")
+        set_status(key, "confirmed", seed=int(a["seed"] or 1) + 1, confirmed_at=_now(), error="", silhouette=None)
         return {"status": "confirmed"}
 
     @plugin.route("/make-now", methods=("POST",))
@@ -483,17 +518,57 @@ def activate(plugin: Plugin) -> None:
             c.execute("UPDATE authors SET frame = ? WHERE key = ?", (new, key))
         return {"frame": new}
 
-    @plugin.route("/figure/<key>")
-    def figure(key: str):
+    def send_image(folder, name: str | None, missing: str):
         from flask import send_file
 
-        name = author(key).get("figure")
-        path = figure_dir / name if name else None
-        if not path or not path.is_file() or path.parent != figure_dir:
-            raise PluginError("No figurine yet")
+        path = folder / name if name else None
+        if not path or not path.is_file() or path.parent != folder:
+            raise PluginError(missing)
         response = send_file(path, max_age=3600)
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
+
+    @plugin.route("/figure/<key>")
+    def figure(key: str):
+        return send_image(figure_dir, author(key).get("figure"), "No figurine yet")
+
+    @plugin.route("/silhouette/<key>")
+    def silhouette(key: str):
+        return send_image(silhouette_dir, author(key).get("silhouette"), "No silhouette yet")
+
+    @plugin.route("/authors/<key>/card")
+    def card(key: str):
+        """What the figurine's card shows besides /status: the author's papers in the library
+        (best first) and the notes citing them."""
+        a = author(key)
+        ids = json.loads(a["papers"])
+        items = {i["id"]: i for i in plugin.library.items(ids)}
+        keys = {(items[i].get("citation_key") or "").lower(): i for i in ids if i in items}
+        keys.pop("", None)
+        graph = plugin.library.citation_graph()
+        cited = {n["item_id"]: n.get("cited_by_library", 0) for n in graph.get("nodes", []) if n.get("item_id")}
+        in_notes: dict[str, set[str]] = {}
+        for link in plugin.notes.links():
+            target = str(link.get("target") or "").lower()
+            if link.get("kind") == "cite" and target in keys and link.get("source"):
+                in_notes.setdefault(keys[target], set()).add(str(link["source"]))
+        titles = {n["path"]: n.get("title") or n["path"] for n in plugin.notes.list()}
+        notes = sorted({path for paths in in_notes.values() for path in paths})
+        return {
+            "papers": [
+                {
+                    "id": i,
+                    "title": items[i].get("title") or "",
+                    "year": items[i].get("year"),
+                    "cited_by_library": cited.get(i, 0),
+                    "notes": len(in_notes.get(i, ())),
+                }
+                for i in ids
+                if i in items
+            ][:5],
+            "notes": [{"path": n, "title": titles.get(n, n)} for n in notes][:8],
+            "note_count": len(notes),
+        }
 
     @plugin.route("/photo/<int:photo_id>")
     def photo(photo_id: int):

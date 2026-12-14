@@ -1,7 +1,7 @@
 {
   "id": "author-figurines",
   "name": "Author Figurines",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "api": "^1.17",
   "author": "Synapse",
   "description": "Every week, the most influential authors of your library become collectible figurines: a portrait photo found online, which you pick, turned into a stylized 3D portrait by FLUX Kontext in LocalAI on your own server, the night after.",

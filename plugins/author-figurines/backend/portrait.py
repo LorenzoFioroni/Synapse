@@ -3,7 +3,7 @@ stylized 3D portrait. The app crops the photo to the model's size before it is s
 (``SIZE``), so the server needs no image library.
 
 LocalAI keeps one model in memory: while an image is made (about two minutes on an 8 GB GPU),
-Autocompletion's requests fail. So portraits are made at night (``in_window``), one at a time.
+Autocompletion's requests fail. So portraits, and then the silhouettes of the locked ones, are made at night (``in_window``), one at a time.
 """
 
 from __future__ import annotations
@@ -21,6 +21,13 @@ PROMPT = (
     "Turn this photo into a polished stylized 3D animated character portrait, Pixar-like, smooth skin, "
     "slightly larger expressive eyes, warm soft studio lighting. Keep the exact same person and facial "
     "identity, the same hairstyle and facial hair (or none), the same expression, clothes and pose."
+)
+# Made from the finished figure, for the shelf to show while it is locked: Kontext keeps the
+# composition, so the outline matches the figure's.
+SILHOUETTE_PROMPT = (
+    "Turn the character into a flat solid pure black silhouette on a plain pure white background. "
+    "Keep the exact outline of the head, hair, shoulders and clothes, the same size and position. "
+    "No face, no details, no shading, no text."
 )
 DEFAULT_SERVER = "http://127.0.0.1:8080"
 TIMEOUT = (10, 900)  # connect, then up to 15 minutes for the image (loading the model included)
@@ -52,13 +59,14 @@ def status(http, base: str, model: str) -> tuple[bool, str]:
     return True, f"Ready: {model} in LocalAI."
 
 
-def make(http, base: str, model: str, photo: bytes, seed: int) -> bytes:
-    """The portrait (PNG, as LocalAI sends it) made from ``photo`` (a JPEG of ``SIZE``)."""
+def make(http, base: str, model: str, photo: bytes, seed: int, prompt: str = PROMPT) -> bytes:
+    """The portrait (PNG, as LocalAI sends it) made from ``photo`` (an image of ``SIZE``); with
+    ``SILHOUETTE_PROMPT``, the silhouette made from the figure."""
     r = http.post(
         f"{base}/v1/images/generations",
         json={
             "model": model,
-            "prompt": PROMPT,
+            "prompt": prompt,
             "size": SIZE,
             "seed": int(seed),
             "step": STEPS,
