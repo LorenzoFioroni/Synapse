@@ -14,6 +14,7 @@ from backend.plugins import http as H
 PID = "author-figurines"
 ranking = importlib.import_module("plugins.author-figurines.backend.ranking")
 portrait = importlib.import_module("plugins.author-figurines.backend.portrait")
+achievements = importlib.import_module("plugins.author-figurines.backend.achievements")
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 300
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 500
 
@@ -326,3 +327,71 @@ def test_the_night_window():
     assert (
         portrait.in_window(22, 5, at(23)) and portrait.in_window(22, 5, at(2)) and not portrait.in_window(22, 5, at(12))
     )
+
+
+# ----------------------------------------------------------------- quests and milestones
+def test_a_quest_unlocks_the_figurine(client, svc, web):
+    start(client, svc, per_run=1)
+    library(client)
+    (doe,) = run(client)["authors"]
+    assert doe["quest"] == {"text": "Cite one of their papers in a note", "goal": 1, "progress": 0}
+    url = f"/api/plugins/{PID}/authors/doe%7Cj"
+    client.post(f"{url}/choose", json={"image": base64.b64encode(JPEG).decode()})
+    client.post(f"/api/plugins/{PID}/make-now")
+    wait_for(client, lambda s: s["authors"][0]["status"] == "made")
+    assert not client.get(f"/api/plugins/{PID}/status").get_json()["authors"][0]["unlocked_at"]
+    assert client.post(f"{url}/frame").status_code == 400  # locked, and no upgrade yet
+    key = next(i for i in client.get("/api/items").get_json()["items"] if i["title"] == "Ising paper 2")["citation_key"]
+    note = client.post("/api/notes/note", json={"title": "Reading"}).get_json()
+    client.put("/api/notes/note", json={"path": note["path"], "text": f"See [@{key}].", "hash": note["hash"]})
+    st = wait_for(client, lambda s: s["authors"][0]["unlocked_at"])
+    assert st["authors"][0]["quest"]["progress"] == 1
+    ms = {m["id"]: m for m in client.get(f"/api/plugins/{PID}/achievements").get_json()["milestones"]}
+    assert ms["librarian_1"]["value"] == 4 and not ms["librarian_1"]["earned_at"]
+    assert ms["steady_hand"]["value"] == 1  # the note was saved today
+
+
+def snap(**kw):
+    base = {"items": [], "cites": [], "fetched": set(), "annotations": {}, "tasks_done": 0, "note_days": set()}
+    return achievements.Snapshot(**{**base, **kw})
+
+
+def test_quests_count_only_what_is_new():
+    pdf = [{"type": "pdf"}]
+    items = [
+        {"id": "a", "authors": "Doe, Jane", "citation_key": "doe2020", "attachments": pdf},
+        {"id": "b", "authors": "Doe, Jane; Roe, Richard", "citation_key": "doe2021", "attachments": []},
+    ]
+    before = snap(items=items, cites=[("old.md", "doe2020")], fetched={"a"}, annotations={"a": {"count": 2}})
+    kinds = [achievements.new_quest("doe|j", n, before)["kind"] for n in range(4)]
+    assert kinds == ["cite", "read", "trail", "map"]
+    cite, read, trail, map_ = (achievements.new_quest("doe|j", n, before) for n in range(4))
+    assert map_["goal"] == 1  # only b has no references yet
+    for quest in (cite, read, trail, map_):
+        assert achievements.quest_progress("doe|j", quest, before) == 0
+    after = snap(
+        items=[*items, {"id": "c", "authors": "Doe, J."}],
+        cites=[("old.md", "doe2020"), ("old.md", "doe2020"), ("new.md", "doe2021")],
+        fetched={"a", "b"},
+        annotations={"a": {"count": 3}},
+    )
+    assert [achievements.quest_progress("doe|j", q, after) for q in (cite, read, trail, map_)] == [1, 1, 1, 1]
+    # without PDFs or citation keys, the next kind that fits
+    bare = snap(items=[{"id": "x", "authors": "Poe, Ed"}], fetched={"x"})
+    assert achievements.new_quest("poe|e", 0, bare)["kind"] == "trail"
+
+
+def test_milestone_values():
+    weeks = {f"2026-11-{d:02d}" for d in (2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 16, 17)}  # two full weeks, then 2 days
+    items = [{"id": str(i), "citation_key": f"k{i}"} for i in range(30)]
+    s = snap(items=items, cites=[("a.md", f"k{i}") for i in range(22)] + [("b.md", "k25"), ("b.md", "other")])
+    authors = [
+        {"status": "made", "rarity": "rare", "unlocked_at": "x"},
+        {"status": "made", "rarity": "rare", "unlocked_at": "y"},
+        {"status": "review", "rarity": "epic", "unlocked_at": None},
+        {"status": "rejected", "rarity": "epic", "unlocked_at": None},
+    ]
+    v = achievements.milestone_values(snap(**{**s.__dict__, "note_days": weeks, "_by_author": {}}), authors)
+    assert v["well_cited"] == 22 and v["weaver"] == 23 and v["librarian_1"] == 30
+    assert v["steady_hand"] == 5 and v["marathon"] == 2
+    assert v["first_shelf"] == 2 and v["full_house"] == 1

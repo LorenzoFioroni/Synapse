@@ -26,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 
 from backend.plugins import HttpError, Plugin, PluginError
 
-from . import identity, photos, portrait, ranking
+from . import achievements, identity, photos, portrait, ranking
 from .store import SCHEMA
 
 TOP = 30  # candidates asked of OpenAlex in one run
@@ -56,21 +56,41 @@ def activate(plugin: Plugin) -> None:
         keys |= {r["key"] for r in db.query("SELECT key FROM authors")}
         return {k for k in keys if k}
 
-    def note_cites() -> dict[str, int]:
-        """{citation key (lowercase): how many notes cite it}."""
-        per_key: dict[str, set[str]] = {}
-        for link in plugin.notes.links():
-            if link.get("kind") == "cite" and link.get("target"):
-                per_key.setdefault(str(link["target"]).lower(), set()).add(link.get("source") or "")
-        return {k: len(v) for k, v in per_key.items()}
-
-    def run() -> dict:
-        """One run (see the module's text); returns what it picked."""
-        started = _now()
-        items = plugin.library.items()
+    def snapshot() -> tuple[achievements.Snapshot, dict]:
+        """What the library and notes look like now, and the stored citation graph."""
         graph = plugin.library.citation_graph()
+        cites = sorted(
+            {
+                (str(link.get("source") or ""), str(link["target"]).lower())
+                for link in plugin.notes.links()
+                if link.get("kind") == "cite" and link.get("target")
+            }
+        )
+        try:
+            done = sum(1 for t in plugin.tasks.records.list() if t.get("status") == "done")
+        except Exception:  # noqa: BLE001 - tasks are optional: the milestone just waits
+            done = None
+        snap = achievements.Snapshot(
+            items=plugin.library.items(),
+            cites=cites,
+            fetched=set(graph.get("fetched") or []),
+            annotations=plugin.library.annotation_counts(),
+            tasks_done=done,
+            note_days={r["day"] for r in db.query("SELECT day FROM note_days")},
+        )
+        return snap, graph
+
+    def run(extra: int = 0) -> dict:
+        """One run (see the module's text); ``extra``: that many authors, a milestone's reward,
+        outside the schedule. Returns what it picked."""
+        started = _now()
+        snap, graph = snapshot()
+        items = snap.items
         cited = {n["item_id"]: n.get("cited_by_library", 0) for n in graph.get("nodes", []) if n.get("item_id")}
-        people = ranking.candidates(items, cited, note_cites(), leave_out())
+        note_cites: dict[str, int] = {}
+        for _, k in snap.cites:
+            note_cites[k] = note_cites.get(k, 0) + 1
+        people = ranking.candidates(items, cited, note_cites, leave_out())
         total = len(people) + len(db.query("SELECT key FROM authors"))
         top = people[:TOP]
         works = identity.works_by_doi(plugin.http, [p["doi"] for c in top for p in c["papers"][:5] if p["doi"]])
@@ -78,7 +98,7 @@ def activate(plugin: Plugin) -> None:
         for person in top:
             person.update(identity.resolve(plugin.http, person, works, institutions))
         ranked = ranking.final_scores(top)
-        want = int(plugin.settings.get("per_run") or 2)
+        want = extra or int(plugin.settings.get("per_run") or 2)
         key = serpapi_key()
         picked: list[str] = []
         notes: list[str] = []
@@ -94,7 +114,9 @@ def activate(plugin: Plugin) -> None:
                 notes.append(str(e))
                 key = None
                 found = photos.find(plugin.http, person, person, photo_dir, None)
-            save_author(person, found, rank=person["rank"], total=total)
+            nth = len(db.query("SELECT key FROM authors"))
+            quest = achievements.new_quest(person["key"], nth, snap)
+            save_author(person, found, rank=person["rank"], total=total, quest=quest)
             if found:
                 picked.append(person["key"])
         with db.session() as c:
@@ -102,17 +124,18 @@ def activate(plugin: Plugin) -> None:
                 "INSERT INTO runs (started_at, finished_at, picked, note) VALUES (?, ?, ?, ?)",
                 (started, _now(), json.dumps(picked), "; ".join(notes)),
             )
-        state.set("last_run", started)
+        if not extra:
+            state.set("last_run", started)
         plugin.log.info("Run done: %d authors with photos, %d without", len(picked), len(notes))
         return {"picked": picked, "notes": notes}
 
-    def save_author(person: dict, found: list[dict], *, rank: int, total: int) -> None:
+    def save_author(person: dict, found: list[dict], *, rank: int, total: int, quest: dict) -> None:
         now = _now()
         with db.session() as c:
             c.execute(
                 "INSERT OR REPLACE INTO authors (key, name, openalex, orcid, wikidata, institution, inst_domain,"
-                " personal, citations, h_index, score, rank, rarity, papers, status, picked_at, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " personal, citations, h_index, score, rank, rarity, papers, status, picked_at, updated_at, quest)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     person["key"],
                     person["name"],
@@ -131,6 +154,7 @@ def activate(plugin: Plugin) -> None:
                     "review" if found else "no_photo",
                     now,
                     now,
+                    json.dumps(quest),
                 ),
             )
             for row in found:
@@ -160,13 +184,59 @@ def activate(plugin: Plugin) -> None:
         return datetime.now(timezone.utc) - datetime.fromisoformat(last) >= timedelta(days=days)
 
     @plugin.job("run", retries=2)
-    def run_job() -> None:
-        run()
+    def run_job(extra: int = 0) -> None:
+        run(extra)
 
     @plugin.schedule("check", every="1h")
     def check() -> None:
         if due():
             plugin.jobs.enqueue("run", key="run")
+        plugin.jobs.enqueue("evaluate", key="evaluate")
+
+    # ------------------------------------------------------------------ quests and milestones
+    @plugin.job("evaluate", retries=1)
+    def evaluate() -> None:
+        """Bring quests and milestones up to date; unlock what is earned."""
+        snap, _ = snapshot()
+        now = _now()
+        authors = db.query("SELECT * FROM authors WHERE status != 'rejected' AND unlocked_at IS NULL")
+        with db.session() as c:
+            for a in authors:
+                if not a["quest"]:
+                    continue
+                quest = json.loads(a["quest"])
+                progress = achievements.quest_progress(a["key"], quest, snap)
+                unlock = progress >= quest.get("goal", 1) and a["status"] == "made"
+                c.execute(
+                    "UPDATE authors SET quest_progress = ?, unlocked_at = ? WHERE key = ?",
+                    (progress, now if unlock else None, a["key"]),
+                )
+        values = achievements.milestone_values(snap, db.query("SELECT * FROM authors"))
+        earned = {r["id"] for r in db.query("SELECT id FROM milestones")}
+        for m in achievements.MILESTONES:
+            if m.id in earned or values.get(m.id, 0) < m.goal:
+                continue
+            with db.session() as c:
+                c.execute("INSERT INTO milestones (id, earned_at, reward) VALUES (?, ?, ?)", (m.id, now, m.reward))
+            plugin.log.info("Milestone earned: %s", m.title)
+            if m.reward == "extra":
+                with db.session() as c:
+                    c.execute("UPDATE milestones SET used = 1 WHERE id = ?", (m.id,))
+                plugin.jobs.enqueue("run", 1, key=f"extra-{m.id}")
+
+    @plugin.on("note.saved")
+    def note_saved(event: dict) -> None:
+        if event.get("by") == "app":  # the user's own writing, not Claude's edits
+            with db.session() as c:
+                c.execute(
+                    "INSERT OR IGNORE INTO note_days (day) VALUES (?)",
+                    (datetime.now().astimezone().date().isoformat(),),
+                )
+        plugin.jobs.enqueue("evaluate", key="evaluate", delay=5)
+
+    @plugin.on("item.added")
+    def item_added(event: dict) -> None:
+        plugin.jobs.enqueue("evaluate", key="evaluate", delay=5)
 
     # ------------------------------------------------------------------ routes
     @plugin.route("/status")
@@ -180,6 +250,12 @@ def activate(plugin: Plugin) -> None:
         for a in authors:
             a["papers"] = json.loads(a["papers"])
             a["photos"] = by_author.get(a["key"], [])
+            quest = json.loads(a.pop("quest") or "null")
+            a["quest"] = (
+                {"text": achievements.quest_text(quest), "goal": quest.get("goal", 1), "progress": a["quest_progress"]}
+                if quest
+                else None
+            )
         last = state.get("last_run")
         days = int(plugin.settings.get("every_days") or 7)
         runs = db.query("SELECT id, note FROM runs ORDER BY id DESC LIMIT 1")
@@ -276,6 +352,7 @@ def activate(plugin: Plugin) -> None:
                 old.unlink()
             (figure_dir / name).write_bytes(image)
             set_status(row["key"], "made", figure=name, made_at=_now(), error="", notified=1)
+            plugin.jobs.enqueue("evaluate", key="evaluate")
             plugin.log.info("Portrait of %s made", row["key"])
 
     @plugin.schedule("night", every="10m")
@@ -347,15 +424,64 @@ def activate(plugin: Plugin) -> None:
 
     @plugin.route("/notified", methods=("POST",))
     def notified():
-        """The app told the user about these authors (``keys``) at this stage (``stage``: 1 or 2)."""
+        """The app told the user about these authors (``keys``) at this ``stage``: 1 photos to pick,
+        2 figurine made, 3 unlocked."""
         data = body()
-        stage = 2 if data.get("stage") == 2 else 1
+        stage = data.get("stage") if data.get("stage") in (1, 2, 3) else 1
         keys = [str(k) for k in data.get("keys") or []][:100]
         with db.session() as c:
             c.executemany(
                 "UPDATE authors SET notified = ? WHERE key = ? AND notified < ?", [(stage, k, stage) for k in keys]
             )
         return None
+
+    @plugin.route("/achievements")
+    def milestones():
+        snap, _ = snapshot()
+        values = achievements.milestone_values(snap, db.query("SELECT * FROM authors"))
+        earned = {r["id"]: r for r in db.query("SELECT * FROM milestones")}
+        return {
+            "milestones": [
+                {
+                    "id": m.id,
+                    "title": m.title,
+                    "text": m.text,
+                    "goal": m.goal,
+                    "value": min(values.get(m.id, 0), m.goal),
+                    "reward": m.reward,
+                    "earned_at": (earned.get(m.id) or {}).get("earned_at"),
+                    "used": bool((earned.get(m.id) or {}).get("used")),
+                    "notified": bool((earned.get(m.id) or {}).get("notified")),
+                }
+                for m in achievements.MILESTONES
+            ]
+        }
+
+    @plugin.route("/milestones/notified", methods=("POST",))
+    def milestones_notified():
+        ids = [str(i) for i in body().get("ids") or []][:50]
+        with db.session() as c:
+            c.executemany("UPDATE milestones SET notified = 1 WHERE id = ?", [(i,) for i in ids])
+        return None
+
+    @plugin.route("/authors/<key>/frame", methods=("POST",))
+    def frame(key: str):
+        """Spend an upgrade on this figurine: a gold frame, then a holographic one."""
+        a = author(key)
+        if not a.get("unlocked_at"):
+            raise PluginError(f"Unlock {a['name']} first.")
+        if a.get("frame") == achievements.FRAMES[-1]:
+            raise PluginError(f"{a['name']} already has the best frame.")
+        spare = db.query("SELECT id FROM milestones WHERE reward = 'upgrade' AND used = 0 ORDER BY earned_at LIMIT 1")
+        if not spare:
+            raise PluginError("No upgrade left: earn one with a milestone.")
+        new = (
+            achievements.FRAMES[achievements.FRAMES.index(a["frame"]) + 1] if a.get("frame") else achievements.FRAMES[0]
+        )
+        with db.session() as c:
+            c.execute("UPDATE milestones SET used = 1 WHERE id = ?", (spare[0]["id"],))
+            c.execute("UPDATE authors SET frame = ? WHERE key = ?", (new, key))
+        return {"frame": new}
 
     @plugin.route("/figure/<key>")
     def figure(key: str):

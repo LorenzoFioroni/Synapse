@@ -12,3 +12,10 @@
 [data-plugin="author-figurines"] .fg-figure { width: 150px; }
 [data-plugin="author-figurines"] .fg-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 [data-plugin="author-figurines"] .fg-actions:empty { display: none; }
+[data-plugin="author-figurines"] .fg-locked img { filter: grayscale(1) brightness(0.55); }
+[data-plugin="author-figurines"] .fg-frame-gold img { outline: 3px solid #d4a017; outline-offset: 2px; }
+[data-plugin="author-figurines"] .fg-frame-holo img { outline: 3px solid #8a4fd8; outline-offset: 2px; box-shadow: 0 0 12px 2px rgba(43, 123, 214, 0.5); }
+[data-plugin="author-figurines"] .fg-quest { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+[data-plugin="author-figurines"] .fg-quest progress, [data-plugin="author-figurines"] .s-control progress { width: 90px; accent-color: var(--accent); }
+[data-plugin="author-figurines"] .fg-count { font-size: var(--fs-xs); color: var(--text-2); min-width: 52px; text-align: right; }
+[data-plugin="author-figurines"] .fg-heading { margin: 20px 0 8px; font-size: var(--fs); }
