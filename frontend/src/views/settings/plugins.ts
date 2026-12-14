@@ -55,7 +55,7 @@ export function permissionWords(p: PluginInfo): string[] {
   if (perms.tasks?.length) out.push(`${perms.tasks.includes("edit") ? "Reads and changes" : "Reads"} your tasks`);
   if (perms.notes?.includes("edit")) out.push("Changes note content through the note history");
   if (perms.notes?.includes("read")) out.push("Reads your notes and their links");
-  if (perms.network.length) out.push(`Connects to ${perms.network.map((host) => host === 'loopback' ? 'this computer (loopback)' : host).join(', ')}`);
+  if (perms.network.length) out.push(`Connects to ${perms.network.map((host) => host === 'loopback' ? 'this computer (loopback)' : host === 'web-images' ? 'images from any website' : host).join(', ')}`);
   if (perms.mcp) out.push('Offers tools to AI apps');
   if (perms.python?.length) out.push(`Installs Python packages: ${perms.python.join(', ')}`);
   return out;

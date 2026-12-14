@@ -71,6 +71,14 @@ class LibraryReader:
         return {**graph, "fetched": sorted(self._s.citations.store.fetched_ids() & ids)}
 
     @restricted_call
+    def annotation_counts(self) -> dict[str, dict]:
+        """API 1.17: ``{item id: {"count": n, "last": iso time}}`` for the items whose PDFs carry
+        annotations (highlights, notes, drawings …), Trash and hidden items excluded. Counts only:
+        the annotations' words and positions stay with the app."""
+        counts = self._s.annotations.counts_by_item()
+        return {p["id"]: counts[p["id"]] for p in self.items() if p["id"] in counts}
+
+    @restricted_call
     def folders(self) -> list[dict]:
         """The folder tree: each folder with its id, name and children."""
         return self._s.folders.tree()

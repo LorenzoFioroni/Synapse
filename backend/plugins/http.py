@@ -1,7 +1,8 @@
 """``plugin.http``: how plugins reach the web. Only declared public hosts or explicitly
 permitted loopback addresses (with the services the deployment names, ``--local-service``), spaced
 requests per host (shared by every plugin and Synapse, so together they cannot flood one service),
-a polite User-Agent, the user's keys for the scholarly services Synapse itself uses, answers cached
+a polite User-Agent, images from any public website with the "web-images" permission
+(``get_image``), the user's keys for the scholarly services Synapse itself uses, answers cached
 by ETag / Last-Modified, and readable errors."""
 
 from __future__ import annotations
@@ -24,6 +25,14 @@ MAX_BYTES = 50 * 1024 * 1024
 MAX_REDIRECTS = 5
 DEFAULT_GAP = 0.5  # seconds between two requests to one host (arXiv asks for more: online/http.py)
 CACHE_ENTRIES = 200
+WEB_IMAGES = "web-images"  # the reserved "network" token for get_image (images from any public site)
+IMAGE_MAX_BYTES = 10 * 1024 * 1024
+# Content types get_image accepts, with the first bytes each must start with.
+IMAGE_TYPES = {
+    "image/jpeg": (b"\xff\xd8\xff",),
+    "image/png": (b"\x89PNG\r\n\x1a\n",),
+    "image/webp": (b"RIFF",),
+}
 
 
 class HttpError(PluginError):
@@ -252,6 +261,53 @@ class PluginHttp:
             return resp
         raise HttpError(f"Too many redirects from {urlsplit(url).hostname}")
 
+    def get_image(self, url: str, *, max_bytes: int = IMAGE_MAX_BYTES, timeout: float = TIMEOUT) -> Response:
+        """One JPEG, PNG or WebP image from any public website (the "web-images" permission), for
+        a photo whose address a search returned. GET only, public addresses only (also after each
+        redirect), never this computer or the deployment's services, no cookies or keys, no cache,
+        at most ``max_bytes``. Anything that is not such an image is an ``HttpError``."""
+        if WEB_IMAGES not in self.hosts:
+            raise PluginError(f'{self.pid} needs "{WEB_IMAGES}" in its "network" permission to fetch images')
+        hdrs = {"User-Agent": self.user_agent(), "Accept": ", ".join(IMAGE_TYPES)}
+        for _ in range(MAX_REDIRECTS + 1):
+            parts = urlsplit(url)
+            host = (parts.hostname or "").lower()
+            if parts.scheme not in ("http", "https") or not host:
+                raise HttpError("Only http(s) addresses can be fetched")
+            if parts.username or parts.password:
+                raise HttpError("Image addresses cannot contain credentials")
+            if (loopback(host) or self._is_service(url)) and not self.private:  # private: tests only
+                raise PluginError(f"{host} is this computer: images are fetched from public websites only")
+            key, gap = _gap_for(host)
+            online_http.HOST_GAPS.wait(key, max(gap, self._gaps.get(host, 0.0)))
+            try:
+                send = requests.request if self.private else online_http.public_request
+                r = send("GET", url, headers=hdrs, timeout=timeout, stream=True, allow_redirects=False)
+            except online_http.PublicAddressError as e:
+                if e.status == 502:
+                    raise Offline(str(e)) from e
+                raise HttpError(f"{host}: {e}", e.status) from e
+            except (requests.ConnectionError, requests.Timeout) as e:
+                raise Offline(f"{host} could not be reached: {type(e).__name__}") from e
+            except requests.RequestException as e:
+                raise HttpError(f"{host}: {type(e).__name__}") from e
+            if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("Location"):
+                url = urljoin(url, r.headers["Location"])
+                r.close()
+                continue
+            if r.status_code >= 400:
+                r.close()
+                raise HttpError(f"{host} answered {r.status_code} {r.reason or ''}".strip(), r.status_code)
+            kind = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if kind not in IMAGE_TYPES:
+                r.close()
+                raise HttpError(f"{host} did not send a JPEG, PNG or WebP image ({kind or 'no type'})")
+            content = _read(r, max_bytes, host)
+            if not content.startswith(IMAGE_TYPES[kind]) or (kind == "image/webp" and content[8:12] != b"WEBP"):
+                raise HttpError(f"{host} sent something that is not the {kind} it announced")
+            return Response(r.status_code, url, dict(r.headers), content)
+        raise HttpError(f"Too many redirects from {urlsplit(url).hostname}")
+
     def _check(self, url: str) -> str:
         parts = urlsplit(url)
         host = (parts.hostname or "").lower()
@@ -262,7 +318,7 @@ class PluginHttp:
             if parts.username or parts.password:
                 raise HttpError("Loopback addresses cannot contain credentials")
             return host
-        if not allowed(host, [name for name in self.hosts if name != "loopback"]):
+        if not allowed(host, [name for name in self.hosts if name not in ("loopback", WEB_IMAGES)]):
             raise PluginError(
                 f'{host} is not in the plugin\'s "network" permission'
                 + (f" ({', '.join(self.hosts)})" if self.hosts else " (it names no host)")

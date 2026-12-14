@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-API_VERSION = (1, 16)  # the plugin API this Synapse offers (major, minor)
+API_VERSION = (1, 17)  # the plugin API this Synapse offers (major, minor)
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,63}$")
 KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
@@ -273,7 +273,7 @@ def parse(data: object, folder: Path) -> Manifest:
     unknown = set(perms) - {"network", "library", "notes", "tasks", "mcp"}
     if unknown:
         raise ManifestError(f"unknown permission {sorted(unknown)[0]!r} (does it need a newer Synapse?)")
-    # "loopback" is a reserved token, not a DNS host permission (http.py).
+    # "loopback" and "web-images" are reserved tokens, not DNS host permissions (http.py).
     network = perms.get("network") or []
     if not isinstance(network, list) or not all(isinstance(h, str) and HOST_RE.match(h.lower()) for h in network):
         raise ManifestError('"network" is a list of host names, e.g. ["export.arxiv.org"]')
