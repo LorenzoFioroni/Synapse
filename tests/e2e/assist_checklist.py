@@ -270,7 +270,7 @@ async def main():
             active = await page.evaluate("document.querySelector('[data-ai-server] .active')?.dataset.v")
             check(
                 "Settings: LocalAI (the default server) not running, with what to do",
-                ok and active == "localai" and "localai.io" in hosts,
+                ok and active == "localai" and any(h == "localai.io" for h in hosts),
                 f"({active}, {hosts})",
             )
             await page.click('[data-ai-server] button[data-v="ollama"]')
