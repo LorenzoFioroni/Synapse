@@ -217,6 +217,15 @@ These are contributed plugins, off until turned on; safe mode stops them:
   3D portrait, one at a time ([Docker](docker.md#the-image-model-for-author-figurines)). **Make
   Again** uses another seed; **Wrong person: remove** deletes the images and never picks the author
   again. The app notifies when photos wait for review and when a figurine is made.
+  Figurines are earned: each author picked gets a **quest** on their own work, in turn *cite one of
+  their papers in a note*, *annotate one of their PDFs*, *add another paper of theirs* or *fetch the
+  references of up to 3 of their papers* (skipping one that does not fit), counting only what
+  happens after it starts; the figurine is unlocked when the quest is done and the portrait made.
+  **Milestones** (more papers, notes citing many papers, notes on 5 days of a week and such weeks in
+  a row, completed tasks, fetched references, annotated PDFs, figurines unlocked) give an extra
+  author at once or a gold, then holographic frame for a figurine the user chooses. Notes count
+  only when saved in the app, not Claude's edits. Needs `"tasks": ["read"]` for the task milestone
+  (it waits when tasks cannot be read).
 - **Citation Counts** (`plugins/citation-counts`): how often each paper is cited, from OpenAlex
   and Semantic Scholar, as a *Citations* column, a search filter (`citations:>100`, also in smart
   folders and for Claude) and a row in the item pane. New papers get their count soon after they

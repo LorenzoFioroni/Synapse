@@ -1,15 +1,17 @@
 // Author Figurines' part of its section in Settings: when the next authors come, the photo search
 // key, the image model, and the authors picked: pick the right photo for each (it is cropped here to
-// the model's size and sent), and see the figurines made the night after. The shelf, quests and
-// achievements come in later versions.
+// the model's size and sent), see the figurines made the night after, each author's quest (its
+// figurine is unlocked when the quest is done) and the milestones. The shelf comes in a later version.
 import type { PluginContext } from '../../../frontend/src/plugins/api.js';
 
 interface Photo { id: number; source: string; match: string; page_url: string; license: string; license_url: string; artist: string; chosen: number }
 interface Author {
   key: string; name: string; institution: string | null; rank: number; rarity: string; score: number;
   personal: number; citations: number | null; status: string; papers: string[]; photos: Photo[];
-  error: string; notified: number; made_at: string | null;
+  error: string; notified: number; made_at: string | null; unlocked_at: string | null; frame: string | null;
+  quest: { text: string; goal: number; progress: number } | null;
 }
+interface Milestone { id: string; title: string; text: string; goal: number; value: number; reward: string; earned_at: string | null; used: boolean; notified: boolean }
 interface Status {
   runs: number; last_run: string | null; next_run: string | null; running: boolean; last_note: string;
   web_search: string; serpapi_key_set: boolean; model_status: string; night: [number, number]; authors: Author[];
@@ -50,9 +52,15 @@ export function activate(p: PluginContext): void {
       const made = st.authors.filter((a) => a.status === 'made' && a.notified < 2);
       const review_ = review.length === 1 ? `${review[0].name}: pick the right photo` : `${review.length} new authors: pick their photos`;
       if (review.length) p.notify(review_, { type: 'info', desktop: true, sourceId: 'review', action: { label: 'Review', run: () => p.settingsPage.open() } });
-      for (const a of made) p.notify(`Figurine ready: ${a.name}`, { type: 'success', desktop: true, sourceId: `made-${a.key}`, action: { label: 'Show', run: () => p.settingsPage.open() } });
+      const unlocked = st.authors.filter((a) => a.unlocked_at && a.notified < 3);
+      for (const a of made.filter((m) => !m.unlocked_at)) p.notify(`Figurine ready: ${a.name}. ${a.quest ? `${a.quest.text} to unlock it.` : ''}`, { type: 'success', desktop: true, sourceId: `made-${a.key}`, action: { label: 'Show', run: () => p.settingsPage.open() } });
       if (review.length) await p.backend.post('/notified', { keys: review.map((a) => a.key), stage: 1 });
       if (made.length) await p.backend.post('/notified', { keys: made.map((a) => a.key), stage: 2 });
+      for (const a of unlocked) p.notify(`You unlocked ${a.name} (${a.rarity})`, { type: 'success', desktop: true, sourceId: `unlocked-${a.key}`, action: { label: 'Show', run: () => p.settingsPage.open() } });
+      if (unlocked.length) await p.backend.post('/notified', { keys: unlocked.map((a) => a.key), stage: 3 });
+      const ms = (await p.backend.get<{ milestones: Milestone[] }>('/achievements')).milestones.filter((m) => m.earned_at && !m.notified);
+      for (const m of ms) p.notify(`Milestone: ${m.title}. ${m.reward === 'extra' ? 'An extra author is on the way.' : 'You can give a figurine a better frame.'}`, { type: 'success', desktop: true, sourceId: `milestone-${m.id}`, action: { label: 'Show', run: () => p.settingsPage.open() } });
+      if (ms.length) await p.backend.post('/milestones/notified', { ids: ms.map((m) => m.id) });
     } catch { /* told next time */ }
   };
   void tell();
@@ -79,6 +87,8 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
           <button class="btn btn-sm" data-fg-savekey>Save</button></div></div>
     </div>
     <div data-fg-list></div>
+    <h3 class="fg-heading">Milestones</h3>
+    <div data-fg-milestones></div>
     <input type="file" accept="image/jpeg,image/png,image/webp" data-fg-file hidden>`;
   const when = el.querySelector<HTMLElement>('[data-fg-when]')!;
   const modelState = el.querySelector<HTMLElement>('[data-fg-model]')!;
@@ -86,6 +96,8 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
   const keyState = el.querySelector<HTMLElement>('[data-fg-keystate]')!;
   const keyInput = el.querySelector<HTMLInputElement>('[data-fg-key]')!;
   const fileInput = el.querySelector<HTMLInputElement>('[data-fg-file]')!;
+  const milestoneList = el.querySelector<HTMLElement>('[data-fg-milestones]')!;
+  let spare = 0;   // upgrades earned and not given yet
   let uploadFor = '';
 
   const credit = (ph: Photo) => ph.source === 'wikimedia'
@@ -106,7 +118,8 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
       case 'no_photo': return `<button class="btn btn-sm" data-fg-add="${k}">Add a photo</button>
         <button class="btn btn-ghost btn-sm" data-fg-act="skip" data-key="${k}">Skip this author</button>`;
       case 'confirmed': return `<button class="btn btn-ghost btn-sm" data-fg-now>Make Now</button>`;
-      case 'made': return `<button class="btn btn-ghost btn-sm" data-fg-act="regenerate" data-key="${k}">Make Again</button>
+      case 'made': return `${a.unlocked_at && spare && a.frame !== 'holo' ? `<button class="btn btn-sm" data-fg-act="frame" data-key="${k}">${icon('star', 'icon-sm')} ${a.frame ? 'Holographic' : 'Gold'} Frame</button>` : ''}
+        <button class="btn btn-ghost btn-sm" data-fg-act="regenerate" data-key="${k}">Make Again</button>
         <button class="btn btn-ghost btn-sm" data-fg-act="skip" data-key="${k}" data-confirm>Wrong person: remove</button>`;
       default: return '';
     }
@@ -116,7 +129,7 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
       case 'review': return 'Pick the photo that shows them.';
       case 'no_photo': return 'No photo of them was found. Add one, or skip them.';
       case 'confirmed': return `Photo picked: the figurine is made between ${hour(night[0])} and ${hour(night[1])}.` + (a.error ? ` Last try: ${escapeHtml(a.error)}` : '');
-      case 'made': return `Figurine made ${a.made_at ? formatDate(a.made_at, false) : ''}.`;
+      case 'made': return a.unlocked_at ? `Unlocked ${formatDate(a.unlocked_at, false)}.` : `Figurine made ${a.made_at ? formatDate(a.made_at, false) : ''}; locked until the quest is done.`;
       default: return '';
     }
   };
@@ -126,8 +139,9 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
     <div class="setting stack fg-author"><div class="s-text"><div class="s-title">${escapeHtml(a.name)}
       <span class="fg-rarity fg-${escapeHtml(a.rarity)}">${escapeHtml(a.rarity)}</span></div>
       <div class="s-desc">#${a.rank} in your library${a.institution ? ` · ${escapeHtml(a.institution)}` : ''} · ${a.papers.length} papers${a.citations != null ? ` · ${a.citations.toLocaleString()} citations` : ''}</div>
-      <div class="s-desc">${stateLine(a)}</div></div>
-      <div class="fg-photos">${a.status === 'made' ? `<figure class="fg-photo fg-figure"><img src="${BASE}/figure/${enc(a.key)}?t=${enc(a.made_at || '')}" alt="Figurine of ${escapeHtml(a.name)}"></figure>` : ''}${shown.map((ph) => photoHtml(a, ph)).join('')}</div>
+      <div class="s-desc">${stateLine(a)}</div>
+      ${a.quest && !a.unlocked_at ? `<div class="s-desc fg-quest">${icon('flag', 'icon-sm')} Quest: ${escapeHtml(a.quest.text)} <progress max="${a.quest.goal}" value="${a.quest.progress}"></progress> ${a.quest.progress}/${a.quest.goal}</div>` : ''}</div>
+      <div class="fg-photos">${a.status === 'made' ? `<figure class="fg-photo fg-figure${a.unlocked_at ? '' : ' fg-locked'}${a.frame ? ` fg-frame-${escapeHtml(a.frame)}` : ''}"><img src="${BASE}/figure/${enc(a.key)}?t=${enc(a.made_at || '')}" alt="Figurine of ${escapeHtml(a.name)}"></figure>` : ''}${shown.map((ph) => photoHtml(a, ph)).join('')}</div>
       <div class="fg-actions">${actions(a)}</div></div>`;
   };
 
@@ -141,7 +155,15 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
     const shown = st.authors.filter((a) => a.status !== 'rejected');
     list.innerHTML = shown.length ? `<div class="card">${shown.map(authorHtml).join('')}</div>` : '';
   };
+  const milestoneHtml = (m: Milestone) => `<div class="setting"><div class="s-text"><div class="s-title">${m.earned_at ? icon('check', 'icon-sm') : ''} ${escapeHtml(m.title)}</div>
+      <div class="s-desc">${escapeHtml(m.text)} · reward: ${m.reward === 'extra' ? 'an extra author' : 'a better frame'}${m.earned_at ? ` · earned ${formatDate(m.earned_at, false)}` : ''}</div></div>
+      <div class="s-control">${m.earned_at ? '' : `<progress max="${m.goal}" value="${m.value}"></progress> <span class="fg-count">${m.value}/${m.goal}</span>`}</div></div>`;
   const refresh = async () => {
+    try {
+      const ms = (await p.backend.get<{ milestones: Milestone[] }>('/achievements')).milestones;
+      spare = ms.filter((m) => m.earned_at && m.reward === 'upgrade' && !m.used).length;
+      if (alive) milestoneList.innerHTML = `<div class="card">${ms.map(milestoneHtml).join('')}</div>`;
+    } catch { /* shown with the authors' error below */ }
     try { const st = await p.backend.get<Status>('/status'); if (alive) draw(st); }
     catch (e) { if (alive) when.textContent = (e as Error).message; }
   };

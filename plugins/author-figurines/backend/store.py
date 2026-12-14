@@ -56,4 +56,19 @@ SCHEMA = [
     ALTER TABLE authors ADD COLUMN error TEXT NOT NULL DEFAULT '';
     ALTER TABLE authors ADD COLUMN notified INTEGER NOT NULL DEFAULT 0;  -- 1: asked to review, 2: told it is made
     """,
+    # quests and milestones (achievements.py)
+    """
+    ALTER TABLE authors ADD COLUMN quest TEXT;               -- JSON: kind, goal, baseline
+    ALTER TABLE authors ADD COLUMN quest_progress INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE authors ADD COLUMN unlocked_at TEXT;
+    ALTER TABLE authors ADD COLUMN frame TEXT;               -- gold | holo, from milestone upgrades
+    CREATE TABLE milestones (
+        id TEXT PRIMARY KEY,
+        earned_at TEXT NOT NULL,
+        reward TEXT NOT NULL,            -- upgrade | extra
+        used INTEGER NOT NULL DEFAULT 0, -- an upgrade given to a figurine, an extra author looked for
+        notified INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE note_days (day TEXT PRIMARY KEY);   -- local dates on which the user saved a note
+    """,
 ]
