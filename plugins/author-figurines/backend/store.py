@@ -46,4 +46,14 @@ SCHEMA = [
         note TEXT NOT NULL DEFAULT ''
     );
     """,
+    # the review and the portrait (portrait.py): the photo the user picked, cropped by the app to
+    # the model's size (prepared/), and the figure made from it (figures/)
+    """
+    ALTER TABLE authors ADD COLUMN confirmed_at TEXT;
+    ALTER TABLE authors ADD COLUMN made_at TEXT;
+    ALTER TABLE authors ADD COLUMN seed INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE authors ADD COLUMN figure TEXT;
+    ALTER TABLE authors ADD COLUMN error TEXT NOT NULL DEFAULT '';
+    ALTER TABLE authors ADD COLUMN notified INTEGER NOT NULL DEFAULT 0;  -- 1: asked to review, 2: told it is made
+    """,
 ]

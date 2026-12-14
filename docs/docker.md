@@ -9,7 +9,7 @@ it stops, so no terminal has to stay open. The repository has what this needs:
 | `Dockerfile` | The image: the frontend built with Node.js, then Python, Git, tini, esbuild and rclone. It starts `python server.py --container`. |
 | `compose.yaml` | One Synapse, its tunnel (`cloudflared`) and, with the `localai` profile, LocalAI for [autocompletion](autocompletion.md). |
 | `compose.nvidia.yaml` | Gives LocalAI an NVIDIA GPU (its CUDA image). |
-| `docker/localai/` | The YAML config of Autocompletion's default model, for LocalAI's models folder. |
+| `docker/localai/` | The YAML configs of Autocompletion's default model and of Author Figurines' image model, for LocalAI's models folder. |
 | `docker/updater/` | The updater: with the `updater` profile, it installs updates when you press Update Now in Settings → Updates ([updates](updates.md)). |
 | `.env.example` | The settings `compose.yaml` reads. Copy it to `.env`, which git ignores. |
 
@@ -122,6 +122,27 @@ On a server that ran the `ollama` profile, after updating Synapse to a version w
 
 Going back: set `COMPOSE_PROFILES` and `SYNAPSE_LOCAL_SERVICES` as before, and keep the Ollama
 service in `compose.override.yaml`.
+
+### The image model for Author Figurines
+
+The [Author Figurines](plugins.md#optional-plugins-that-come-with-synapse) plugin makes its
+portraits with FLUX.1 Kontext [dev] in the same LocalAI (`docker/localai/flux-kontext.yaml`). It
+needs LocalAI's image backend and about 10 GB of model files; it runs in about two minutes per
+image on an 8 GB GPU (peak about 7.3 GB). Its weights are under Black Forest Labs' non-commercial
+licence.
+
+1. **Files.** Into `localai/models/`:
+   `flux1-kontext-dev-Q4_K_S.gguf` (QuantStack/FLUX.1-Kontext-dev-GGUF),
+   `t5-v1_1-xxl-encoder-Q4_K_M.gguf` (city96/t5-v1_1-xxl-encoder-gguf),
+   `clip_l.safetensors` (comfyanonymous/flux_text_encoders) and `ae.safetensors` (the FLUX VAE),
+   all from Hugging Face, then `cp docker/localai/flux-kontext.yaml localai/models/`.
+2. **Backend.** `docker compose exec localai /local-ai backends install stablediffusion-ggml`, then
+   `docker compose restart localai`.
+3. **Check.** Settings → Author Figurines → Image model should say "Ready: flux-kontext in LocalAI."
+
+LocalAI keeps one model in memory, so while a portrait is made, autocompletion requests fail. The
+plugin makes portraits only in its night window (default 03:00–06:00), the night after the photo
+was picked. Two Synapse instances sharing one LocalAI should use different windows.
 
 ## Model servers next to Synapse: local services
 

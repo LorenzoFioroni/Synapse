@@ -30,7 +30,7 @@ MAX_CANDIDATES = 4
 MAGIC = {b"\xff\xd8\xff": ".jpg", b"\x89PNG": ".png", b"RIFF": ".webp"}
 
 
-def _ext(content: bytes) -> str | None:
+def ext_of(content: bytes) -> str | None:
     return next((ext for head, ext in MAGIC.items() if content.startswith(head)), None)
 
 
@@ -200,7 +200,7 @@ def find(http, person: dict, info: dict, folder: Path, serpapi_key: str | None) 
     out: list[dict] = []
 
     def save(content: bytes, row: dict) -> None:
-        ext = _ext(content)
+        ext = ext_of(content)
         if ext:
             name = f"{stem}-{len(out) + 1}{ext}"
             (folder / name).write_bytes(content)
