@@ -5,13 +5,13 @@ A plugin adds a feature to Synapse without changing Synapse's own code: a folder
 object to register what it offers. This page is both the guide for writing one and the description
 of how Synapse runs them.
 
-This page documents API **1.16**, which also accepts plugins targeting 1.0–1.15. Reference
+This page documents API **1.17**, which also accepts plugins targeting 1.0–1.16. Reference
 providers and export writers were added in 1.1, Synapse's reference writers
 (`backend.plugins.formats`) in 1.2; plugins using them should declare `"api": "^1.1"` or
 `"^1.2"`. Loopback HTTP and editor suggestions require `"^1.3"`; offline scholarly helpers require `"^1.4"`. Named reference sub-sources and the reference record
 contract require `"^1.5"`. Metadata review, progress jobs, library editing and field scheduling helpers require `"^1.6"`. Notes reads and visualizations require `"^1.7"`. The phone layout's additions (a page's
 `phone` layout, `p.capture`, `p.editor.toolbar`, `role: 'dismiss'` and a paper's `group`) require
-`"^1.11"`. Local services (`plugin.http.local_service`) require `"^1.12"`. PDF sources that return an article's page rather than its PDF require `"^1.13"`. Citation sources (`plugin.citing_source`) require `"^1.15"`. [Offline use](#offline-use-116) (`offline` in the manifest, `p.offline`, `backend.plugins.replay`) requires `"^1.16"`.
+`"^1.11"`. Local services (`plugin.http.local_service`) require `"^1.12"`. PDF sources that return an article's page rather than its PDF require `"^1.13"`. Citation sources (`plugin.citing_source`) require `"^1.15"`. [Offline use](#offline-use-116) (`offline` in the manifest, `p.offline`, `backend.plugins.replay`) requires `"^1.16"`. Images from any website (`"web-images"`, `plugin.http.get_image`) and `plugin.library.annotation_counts()` require `"^1.17"`.
 What exists today:
 
 - **Backend** (Python): routes, tools for Claude, events from the library and notes, reading the
@@ -371,7 +371,7 @@ data/plugins/recently-added/      the folder's name is the plugin's id
 | `backend` | Its Python code: a package folder (with `__init__.py`) or a `.py` file, inside the plugin's folder. |
 | `frontend` | Its part in the app: an ES module (`.js`), or TypeScript (`.ts`, `.tsx`) that Synapse bundles with esbuild when the plugin starts (see [The frontend](#the-frontend)). |
 | `styles` | A stylesheet the app loads while the plugin runs. |
-| `permissions` | `network`: the hosts `plugin.http` may reach (`"export.arxiv.org"`, or `"*.example.org"` for a domain and its subdomains). `notes`: `read` for note listings/links, `edit` for supported history-preserving note operations; `tasks`: `read` and/or `edit` for task operations; `library`: `read` (`plugin.library`), `add` (`plugin.actions.add`), `edit` (`plugin.actions.update`, `p.library.update` and review Apply). `mcp`: true to offer tools to Claude. Unknown permissions make the manifest invalid. |
+| `permissions` | `network`: the hosts `plugin.http` may reach (`"export.arxiv.org"`, or `"*.example.org"` for a domain and its subdomains). Two reserved names are not hosts: `"loopback"` (this computer, see [Reaching the web](#reaching-the-web)) and, API 1.17, `"web-images"` (images from any public website through `plugin.http.get_image`). `notes`: `read` for note listings/links, `edit` for supported history-preserving note operations; `tasks`: `read` and/or `edit` for task operations; `library`: `read` (`plugin.library`), `add` (`plugin.actions.add`), `edit` (`plugin.actions.update`, `p.library.update` and review Apply). `mcp`: true to offer tools to Claude. Unknown permissions make the manifest invalid. |
 | `python` | Python packages it needs, as requirements (`["scirate>=0.0.7"]`): installed with pip when it first starts (see [Python packages](#python-packages)). |
 | `settings` | What the user can set, see below. |
 | `offline` | API 1.16, [offline use](#offline-use-116): `{"keep": ["/", "/trash"], "queue": true}`. `keep`: its routes (GET) saved on a device that uses Synapse offline; `queue`: its frontend may let writes wait there while Synapse cannot be reached. |
@@ -426,7 +426,7 @@ def activate(plugin: Plugin) -> None:
 | `plugin.log` | A `logging.Logger`; its lines go to the plugin's log (Settings → Plugins → Log) and to the server's output. |
 | `plugin.settings` | `plugin.settings["keep_days"]`, `.get(key)`, `.all()`: the user's values, else the defaults. `@plugin.settings.on_change` gets `{key: new value}` of the keys that changed. |
 | `plugin.storage` | `.json(name)` a small JSON object (`get`, `set`, `update`, `delete`, `all`); `.sqlite(name, migrations)` a database (`session()` for a transaction, `query(sql, params)`); `.dir` a folder for anything else. All in `data/plugin-data/<id>/`, which is in backups. |
-| `plugin.library` | Read access (needs `"library": ["read"]`): `get(id)`, `items(ids=None)`, `search(query, limit=50, fulltext=False)` in the library's search syntax, `find(doi=…, arxiv=…)`, `folders()`, `tags()`. Plain dicts, as the JSON API answers. |
+| `plugin.library` | Read access (needs `"library": ["read"]`): `get(id)`, `items(ids=None)`, `search(query, limit=50, fulltext=False)` in the library's search syntax, `find(doi=…, arxiv=…)`, `folders()`, `tags()`; API 1.17: `annotation_counts()`, `{item id: {"count", "last"}}` for the items whose PDFs carry annotations (how many, and the ISO time of the newest change), never their content. Plain dicts, as the JSON API answers. |
 | `@plugin.route(rule, methods=("GET",))` | Serves the function at `/api/plugins/<id><rule>` (Werkzeug rule syntax: `/items/<item_id>`). It returns a dict or list (sent as JSON), text, `None` (`{"ok": true}`) or a Flask response; `flask.request` has the request. The route sits behind the same guard as the app's own (this computer, paired devices, the app's own pages for changes). |
 | `@plugin.mcp_tool(description, name=None, title=None, schema=None, read_only=True)` | Offers the function to Claude as `<id>__<name>` (needs `"mcp": true`). The argument schema comes from the type hints (`str`, `int`, `float`, `bool`, `list[str]`, `Literal[…]`, optional with a default) unless `schema` is given. |
 | `plugin.on(event, fn)` / `@plugin.on(event)` | Calls `fn(payload)` after the event, on the plugin's own thread. Called directly it returns a function that removes the listener. |
@@ -434,7 +434,7 @@ def activate(plugin: Plugin) -> None:
 | `@plugin.schedule(name, cron=…, every=…, tz=None, catch_up=True)` | Runs the function on a cron rule or every so often, in the web app (see [Background work](#background-work)). Also `plugin.schedule(name, fn, …)`. |
 | `@plugin.job(name, retries=3)` / `plugin.jobs.enqueue(name, *args, key=None, delay=0)` | A job handler, and queuing work for it; `plugin.jobs.pending()` lists what waits. |
 | `plugin.fields` | `declare(name, type=…, label=…, refresher=…, refresh=…)`, `set(paper, name, value)`, `set_many(name, {paper: value})`, `get(paper, name)`, `key(paper)`, `clear(name, papers=None)`: values attached to papers (see [Per-item fields](#per-item-fields)). |
-| `plugin.http` | `get(url, params=…)`, `post(url, json=…)`, `request(method, url, …)`, `limit(host, seconds)`: the web, within the manifest's `network` (see [Reaching the web](#reaching-the-web)). `local_service(name)` (API 1.12): the address of a service the server was started with, or `None`. |
+| `plugin.http` | `get(url, params=…)`, `post(url, json=…)`, `request(method, url, …)`, `limit(host, seconds)`: the web, within the manifest's `network` (see [Reaching the web](#reaching-the-web)). `local_service(name)` (API 1.12): the address of a service the server was started with, or `None`. `get_image(url)` (API 1.17, `"web-images"`): one image from any public website. |
 | `@plugin.item_source(id, title=…, icon="list", description="", badge=None)`, `plugin.refresh_sources()` | A list of papers in the sidebar, and saying it changed (see [Papers outside the library](#papers-outside-the-library)). |
 | `@plugin.metadata_source(id, title=…, kinds=("doi", "arxiv", "isbn", "title", "pmid"), order=100)` | `fn(query)` receives `kind`, normalized `value`, and the contact `email`. Return an item dict in Synapse's field format, or `None` for no match. Lower order runs first; the first nonempty result wins. Raise `PluginError` for an unavailable source or a readable lookup problem; later sources are still tried. The bundled Metadata Sources plugin uses order 100. Sources are removed when their plugin stops and listed as `metadata_sources` in its info. Use `plugin.http` and declare network permission for a third-party provider. |
 | `@plugin.pdf_source(id, title=…, by_title=False, order=100)` | Where Find Available PDF may look: `fn(paper)` gets `{"title", "doi", "arxiv"}` and returns PDF URLs, best first (API 1.13: or an article's web page, whose `citation_pdf_url` Synapse follows); Synapse downloads them in turn and keeps the first that is the paper (it checks the DOI, the arXiv stamp or the title in its text). Sources `by_title` are asked only when those going by identifier found nothing. Lower `order` first (Publisher PDFs uses 5, Open-Access PDFs 10). For an institutional repository or a proxy, say. |
@@ -738,6 +738,13 @@ of this):
   `https://doi.org/…`, say). Synapse follows the page's `citation_pdf_url` (or a meta refresh) to
   the PDF itself, with the cookies the site sets, so the source needs no network permission for
   the publisher.
+- API 1.17 adds **images from any website**: with `"web-images"` in `network`,
+  `plugin.http.get_image(url, max_bytes=10 MB)` fetches one JPEG, PNG or WebP image from any
+  public address, such as a photo whose address an image search returned. It is GET only, goes
+  through the same public-address checks as every other request (again after each redirect), never
+  reaches this computer or a local service, sends no cookies or service keys, caches nothing, and
+  refuses an answer whose type or first bytes are not one of those images. Settings shows the
+  permission as **images from any website**. Other requests of the plugin still need their hosts.
 - Requests to one host are spaced (0.5 s; more with `plugin.http.limit(host, seconds)`), across
   all plugins, so two plugins cannot overload one service. All of arXiv's hosts share one line, 3 s
   apart as its API terms ask, with Synapse's own requests to arXiv (`backend/online/http.py`

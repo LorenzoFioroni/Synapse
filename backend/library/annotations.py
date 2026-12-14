@@ -214,6 +214,16 @@ class AnnotationStore:
             ).fetchall()
         return [_row(r) for r in rows]
 
+    def counts_by_item(self) -> dict[str, dict]:
+        """``{paper id: {"count", "last"}}`` for every item with annotations on its PDFs: how many,
+        and when the newest was made or changed (ISO time, or None)."""
+        with self.db.session() as c:
+            rows = c.execute(
+                "SELECT t.paper_id, COUNT(*), MAX(COALESCE(a.modified, a.created)) FROM annotations a "
+                "JOIN attachments t ON t.id = a.attachment_id GROUP BY t.paper_id"
+            ).fetchall()
+        return {r[0]: {"count": r[1], "last": r[2]} for r in rows}
+
     def for_note_pdf(self, pdf_id: int) -> list[dict]:
         with self.db.session() as c:
             rows = c.execute(

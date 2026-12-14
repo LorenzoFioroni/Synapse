@@ -112,3 +112,38 @@ def test_graph_add_uses_public_duplicate_and_library_actions(client, svc, bundle
     assert again.status_code == 200 and again.json["duplicate"]
     assert again.json["id"] == added.json["id"]
     assert len(svc.papers.list()) == 1
+
+
+COUNTS = """
+def activate(p):
+    @p.route("/counts")
+    def counts(): return p.library.annotation_counts()
+"""
+
+
+def test_annotation_counts_are_counts_only_and_skip_the_trash(client, svc, make_plugin):
+    from pathlib import Path
+
+    pdf = Path(__file__).resolve().parents[1] / "e2e" / "fixtures" / "twocolumn.pdf"
+    make_plugin("counter", COUNTS, permissions={"library": ["read"]})
+    make_plugin("blind", COUNTS)
+    svc.plugins.enable("counter")
+    svc.plugins.enable("blind")
+    ids = []
+    for title in ("Read", "Trashed", "Untouched"):
+        item = client.post("/api/items", json={"title": title}).get_json()
+        att = client.post(
+            f"/api/items/{item['id']}/attachments",
+            data={"file": (pdf.open("rb"), "paper.pdf")},
+            content_type="multipart/form-data",
+        ).get_json()["attachments"][0]
+        ids.append((item["id"], att["id"]))
+    mark = {"type": "highlight", "page": 1, "rects": [[0.1, 0.2, 0.3, 0.02]], "text": "secret words"}
+    for item_id, att_id in ids[:2]:
+        for _ in range(2 if item_id == ids[0][0] else 1):
+            assert client.post(f"/api/attachments/{att_id}/annotations", json=mark).status_code == 201
+    svc.papers.trash([ids[1][0]])
+    assert client.get("/api/plugins/blind/counts").status_code == 400
+    got = client.get("/api/plugins/counter/counts").json
+    assert list(got) == [ids[0][0]] and got[ids[0][0]]["count"] == 2 and got[ids[0][0]]["last"]
+    assert "secret" not in json.dumps(got)

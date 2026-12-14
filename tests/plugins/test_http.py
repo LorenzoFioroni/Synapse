@@ -11,6 +11,8 @@ from backend.plugins import http as H
 from backend.plugins.errors import PluginError
 from backend.plugins.http import HttpError, Offline, PluginHttp, allowed
 
+JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 2000
+
 
 class Handler(http.server.BaseHTTPRequestHandler):
     hits: list = []
@@ -37,6 +39,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif self.path == "/away":
             self.send_response(302)
             self.send_header("Location", "https://example.com/x")
+            self.end_headers()
+        elif self.path == "/photo.jpg":
+            self._send(200, JPEG, {"Content-Type": "image/jpeg"})
+        elif self.path == "/fake.jpg":
+            self._send(200, b"<html>not an image</html>", {"Content-Type": "image/jpeg"})
+        elif self.path == "/page":
+            self._send(200, b"<html></html>", {"Content-Type": "text/html; charset=utf-8"})
+        elif self.path == "/to-photo":
+            self.send_response(302)
+            self.send_header("Location", "/photo.jpg")
             self.end_headers()
         elif self.path == "/big":
             self._send(200, b"x" * 5000)
@@ -253,3 +265,43 @@ def test_request_errors_do_not_quote_the_url(monkeypatch):
     with pytest.raises(HttpError) as error:
         client().get("http://127.0.0.1:9/works", params={"api_key": "private-secret"})
     assert "InvalidURL" in str(error.value) and "private-secret" not in str(error.value)
+
+
+def test_web_images_fetch_only_images(server):
+    c = PluginHttp("photos", ["web-images"], lambda: "test", private=True)
+    got = c.get_image(server + "/to-photo")
+    assert got.content == JPEG and got.url.endswith("/photo.jpg")
+    with pytest.raises(HttpError, match="not the image/jpeg"):
+        c.get_image(server + "/fake.jpg")
+    with pytest.raises(HttpError, match="text/html"):
+        c.get_image(server + "/page")
+    with pytest.raises(HttpError, match="larger"):
+        c.get_image(server + "/photo.jpg", max_bytes=1000)
+    with pytest.raises(HttpError, match="404"):
+        c.get_image(server + "/missing")
+    # the permission covers images only, and only through get_image
+    with pytest.raises(PluginError, match="network"):
+        PluginHttp("photos", ["web-images"], lambda: "test").get("https://example.com/x")
+    with pytest.raises(PluginError, match="web-images"):
+        client(["127.0.0.1"]).get_image(server + "/photo.jpg")
+
+
+def test_web_images_never_reach_this_computer(server, monkeypatch):
+    c = PluginHttp("photos", ["web-images", "loopback"], lambda: "test", services={"ai": "http://ai:8080"})
+    for url in (server + "/photo.jpg", "http://localhost/x.jpg", "http://ai:8080/x.jpg"):
+        with pytest.raises(PluginError, match="public websites"):
+            c.get_image(url)
+
+    class Redirect:
+        status_code = 302
+        headers = {"Location": server + "/photo.jpg"}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(online_http, "public_request", lambda *a, **kw: Redirect())
+    with pytest.raises(PluginError, match="public websites"):
+        c.get_image("https://example.com/photo.jpg")
+    with pytest.raises(HttpError, match="credentials"):
+        c.get_image("https://user:pw@example.com/photo.jpg")
+    assert not [h for h in Handler.hits if h[0] == "/photo.jpg"]
