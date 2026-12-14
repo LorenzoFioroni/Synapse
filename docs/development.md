@@ -32,6 +32,23 @@ Optional setup:
   `python -m playwright install chromium` (also `webkit` for portable coverage). See
   [browser checklists](testing.md#browser-checklists) for platform requirements.
 
+## AI coding tools
+
+`AGENTS.md` is the entry point for every AI tool. For Claude Code the repository also sets up,
+for this project only:
+
+- **Language servers** (`.claude/settings.json`): the `pyright-lsp` and `typescript-lsp` plugins
+  from the official marketplace give Claude go-to-definition, references and type errors instead
+  of searching and reading whole files. They need the servers on `PATH`:
+  `npm install -g pyright typescript-language-server typescript`.
+- **GitHub, read-only** (`.mcp.json`): the GitHub MCP server limited to the `repos`,
+  `pull_requests`, `dependabot` and `code_security` toolsets, in read-only mode, so an AI session
+  can read Dependabot and code-scanning alerts. It reads a token from the `GITHUB_MCP_TOKEN`
+  environment variable: a fine-grained token for this repository only, with read access to
+  contents, pull requests, Dependabot alerts and code scanning alerts. Never commit the token;
+  without it the server simply does not connect. Claude Code asks once before using a project's
+  MCP servers.
+
 ## During development
 
 Run the smallest relevant checks while editing, then broaden them if shared contracts change.
