@@ -1,7 +1,10 @@
-# Ollama on an NVIDIA GPU: add to compose.yaml with COMPOSE_FILE=compose.yaml:compose.nvidia.yaml in
-# .env. Needs the NVIDIA Container Toolkit on the host (docs/docker.md).
+# LocalAI on an NVIDIA GPU: add to compose.yaml with COMPOSE_FILE=compose.yaml:compose.nvidia.yaml in
+# .env. Needs the NVIDIA Container Toolkit on the host (docs/docker.md). The CUDA 12 image works with
+# drivers from 525 on; with a driver from 580 on, LOCALAI_IMAGE=localai/localai:v4.12.1-gpu-nvidia-cuda-13
+# works too.
 services:
-  ollama:
+  localai:
+    image: ${LOCALAI_IMAGE:-localai/localai:v4.12.1-gpu-nvidia-cuda-12}
     deploy:
       resources:
         reservations:

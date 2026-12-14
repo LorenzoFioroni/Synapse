@@ -3,7 +3,7 @@
 #   cp .env.example .env      then fill it in
 #   docker compose up -d --build
 #
-# Ollama for Autocompletion: COMPOSE_PROFILES=ollama in .env; with an NVIDIA GPU also
+# LocalAI for Autocompletion: COMPOSE_PROFILES=localai in .env; with an NVIDIA GPU also
 # COMPOSE_FILE=compose.yaml:compose.nvidia.yaml. Update Now in Settings → Updates: the updater
 # profile (docs/updates.md).
 
@@ -27,8 +27,8 @@ services:
     environment:
       # Plugin schedules and backups follow the local wall clock; the container's is UTC otherwise.
       TZ: ${TZ:-UTC}
-      # Autocompletion asks this Ollama, which only the Synapse containers can reach.
-      SYNAPSE_LOCAL_SERVICES: ${SYNAPSE_LOCAL_SERVICES:-ollama=http://ollama:11434}
+      # Autocompletion asks this LocalAI, which only the Synapse containers can reach.
+      SYNAPSE_LOCAL_SERVICES: ${SYNAPSE_LOCAL_SERVICES:-localai=http://localai:8080}
       # Settings → Updates: where the code comes from, and the updater that installs it.
       SYNAPSE_SOURCE: ${SYNAPSE_SOURCE:-}
       SYNAPSE_UPDATER: ${SYNAPSE_UPDATER_TOKEN:+http://updater:9000}
@@ -61,18 +61,38 @@ services:
       retries: 3
     networks: [tunnel]
 
-  ollama:
-    image: ollama/ollama:0.40.12
-    profiles: [ollama]
+  localai:
+    # The models of every Synapse on this server (one LocalAI for all: each would load its own copy
+    # into GPU memory). It has no authentication, so it is never published and the tunnel cannot
+    # reach it. compose.nvidia.yaml gives it the GPU (another image).
+    image: ${LOCALAI_IMAGE:-localai/localai:v4.12.1}
+    profiles: [localai]
     restart: unless-stopped
+    environment:
+      MODELS_PATH: /models
+      BACKENDS_PATH: /backends
+      XDG_CACHE_HOME: /cache
+      HF_HOME: /cache/hf
+      # One model in memory at a time, swapped when another is asked for: a text model and, later,
+      # an image model share one GPU. While an image is made, text requests fail ("busy") and
+      # Autocompletion stays quiet.
+      LOCALAI_MAX_ACTIVE_BACKENDS: "1"
+      # Free the GPU after 30 idle minutes.
+      LOCALAI_WATCHDOG_IDLE: "true"
+      LOCALAI_WATCHDOG_IDLE_TIMEOUT: 30m
+    # Folders on the host (make them first, as yourself: docs/docker.md): the model files and their
+    # YAML configs, the backends LocalAI installs (several GB, downloaded once) and its caches.
     volumes:
-      - ollama:/root/.ollama
+      - ${LOCALAI_DIR:-./localai}/models:/models
+      - ${LOCALAI_DIR:-./localai}/backends:/backends
+      - ${LOCALAI_DIR:-./localai}/cache:/cache
     healthcheck:
-      test: ["CMD", "ollama", "list"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/readyz"]
       interval: 30s
       timeout: 5s
       retries: 3
-    # models: Synapse's requests, never the tunnel's. downloads: ollama pull.
+      start_period: 2m
+    # models: Synapse's requests, never the tunnel's. downloads: installing backends.
     networks: [models, downloads]
 
   updater:
@@ -114,6 +134,3 @@ networks:
   updates:
     internal: true
   updater-web: {}
-
-volumes:
-  ollama: {}

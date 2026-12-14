@@ -35,7 +35,7 @@ TypeScript frontend. Everything runs on your machine.
 - ✅ **Turn ideas into action** — track tasks, due dates and subtasks right alongside your notes.
 - 🤖 **Bring your AI tools** — connect Claude, Codex and other AI apps through MCP, or ask your own
   Claude Code a question from a note or a PDF selection with the Companion (no API key on the server);
-  optionally complete notes with a local Ollama model.
+  optionally complete notes with a local model in LocalAI or Ollama.
 - 🔄 **Move references freely** — import and export BibTeX, RIS, EndNote and CSL JSON,
   with customisable citation keys. Keys are unique across the library and Trash (ignoring case)
   and use only letters, digits and `_ - : . / +`; an edit that breaks this is refused, and an
@@ -225,7 +225,7 @@ devices, making AI access tokens, removing devices or passkeys, changing plugins
 backup settings, and installing an update, work from a signed-in device after confirming with the passkey (Face ID / Touch ID). The full setup, with a systemd service and the
 Cloudflare steps: [docs/remote-access.md](docs/remote-access.md).
 
-Or run it all in Docker: Synapse, the tunnel and, for autocompletion, Ollama (on an NVIDIA GPU if
+Or run it all in Docker: Synapse, the tunnel and, for autocompletion, LocalAI (on an NVIDIA GPU if
 there is one), restarted by Docker after a reboot and reached only through the tunnel:
 
 ```bash
@@ -460,7 +460,7 @@ For how the code fits together and where new code goes, see
 ├── tests/                 pytest suite, js/ unit tests, e2e/ browser checklists
 ├── plugins/               plugins that come with Synapse, off until turned on (Citation Counts, arXiv Today)
 ├── docs/                  technical documentation
-├── Dockerfile, compose*.yaml, .env.example   Synapse, its tunnel and Ollama in Docker (docs/docker.md)
+├── Dockerfile, compose*.yaml, .env.example   Synapse, its tunnel and LocalAI in Docker (docs/docker.md)
 └── data/                  your library (git-ignored)
 ```
 

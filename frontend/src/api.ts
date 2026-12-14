@@ -153,7 +153,7 @@ export const api = {
   // updates of Synapse itself (Settings → Updates)
   updates: (refresh = false) => request<UpdateStatus>('GET', refresh ? '/api/updates?refresh=1' : '/api/updates'),
   installUpdate: () => request<UpdateStatus & { started: UpdaterState }>('POST', '/api/updates/install'),
-  // autocompletion in notes (a model in Ollama on this computer)
+  // autocompletion in notes (a model in LocalAI or Ollama on this computer)
   citekeyPreview: (pattern: string) => request<{ pattern: string; examples: string[] }>('GET', `/api/settings/citekey_preview?${qs({ pattern })}`),
 
   formats: () => request<{ formats: Format[]; exports: Format[] }>('GET', '/api/formats'),

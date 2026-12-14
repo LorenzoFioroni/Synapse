@@ -7,15 +7,16 @@ it stops, so no terminal has to stay open. The repository has what this needs:
 | File | What it is |
 |---|---|
 | `Dockerfile` | The image: the frontend built with Node.js, then Python, Git, tini, esbuild and rclone. It starts `python server.py --container`. |
-| `compose.yaml` | One Synapse, its tunnel (`cloudflared`) and, with the `ollama` profile, Ollama for [autocompletion](autocompletion.md). |
-| `compose.nvidia.yaml` | Adds an NVIDIA GPU to Ollama. |
+| `compose.yaml` | One Synapse, its tunnel (`cloudflared`) and, with the `localai` profile, LocalAI for [autocompletion](autocompletion.md). |
+| `compose.nvidia.yaml` | Gives LocalAI an NVIDIA GPU (its CUDA image). |
+| `docker/localai/` | The YAML config of Autocompletion's default model, for LocalAI's models folder. |
 | `docker/updater/` | The updater: with the `updater` profile, it installs updates when you press Update Now in Settings → Updates ([updates](updates.md)). |
 | `.env.example` | The settings `compose.yaml` reads. Copy it to `.env`, which git ignores. |
 
 ## Setting it up
 
 You need Docker with Compose, a Cloudflare tunnel (Zero Trust → Networks → Tunnels → **Create a
-tunnel** → Cloudflared) and, for Ollama on a GPU, the
+tunnel** → Cloudflared) and, for LocalAI on a GPU, the
 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
 
 1. **Settings.** In the repository, `cp .env.example .env` and fill it in:
@@ -34,9 +35,7 @@ tunnel** → Cloudflared) and, for Ollama on a GPU, the
 5. **The first device**, from a terminal on the server:
    `docker compose exec synapse python server.py --pairing-link` prints a one-time link and a QR
    code. Open it on your phone, then add a passkey there ([remote access](remote-access.md#pairing-the-first-device---pairing-link)).
-6. **Autocompletion (optional).** Put `COMPOSE_PROFILES=ollama` in `.env` (and
-   `COMPOSE_FILE=compose.yaml:compose.nvidia.yaml` for the GPU), run `docker compose up -d`, then
-   `docker compose exec ollama ollama pull qwen2.5-coder:1.5b`.
+6. **Autocompletion (optional):** LocalAI, [below](#localai-for-autocompletion).
 7. **Updates (optional).** To build from GitHub instead of the checkout, set
    `SYNAPSE_SOURCE=https://github.com/owner/Synapse.git#main`. Settings → Updates then lists newer
    commits. Update Now also needs the updater: `SYNAPSE_UPDATER_TOKEN`, `UPDATER_PROJECT_DIR` and
@@ -70,13 +69,68 @@ own. `--public-url` alone refuses that, because on a computer it would let the L
   fc00::/7, `proxy.PRIVATE_NETWORKS`): the tunnel's container is one. The address is only shown,
   never used to decide anything.
 
-## Ollama next to Synapse: local services
+## LocalAI for autocompletion
 
-Autocompletion sends note text only to Ollama on "this computer", meaning loopback addresses
-(`plugins/autocompletion/server/ollama.py`, `local_url`). In Docker, Ollama is another container:
-`http://ollama:11434`. The deployment names it with `--local-service NAME=URL` (repeatable) or
-`SYNAPSE_LOCAL_SERVICES="ollama=http://ollama:11434"` (entries separated by commas or spaces; a
-flag wins over the variable for the same name). `compose.yaml` sets the variable.
+[LocalAI](https://localai.io) runs the model for [autocompletion](autocompletion.md), on the GPU
+with `compose.nvidia.yaml`. One LocalAI serves every Synapse on the server. It keeps one model in
+memory at a time (`LOCALAI_MAX_ACTIVE_BACKENDS=1`) and swaps models when asked for another, so an
+image model can share the GPU later; while it makes an image, text suggestions pause quietly. It
+frees the GPU after 30 idle minutes. Its files live in folders on the host, under `LOCALAI_DIR`
+(default `./localai`, which git and the image ignore).
+
+1. **Folders and profile.** As yourself: `mkdir -p localai/models localai/backends localai/cache`.
+   In `.env`: `COMPOSE_PROFILES=localai` (with the updater: `localai,updater`) and, for the GPU,
+   `COMPOSE_FILE=compose.yaml:compose.nvidia.yaml`. The GPU image is CUDA 12; with an NVIDIA
+   driver from 580 on, `LOCALAI_IMAGE=localai/localai:v4.12.1-gpu-nvidia-cuda-13` works too.
+2. **The model**, about 1.9 GB:
+   ```bash
+   cp docker/localai/qwen2.5-coder-1.5b.yaml localai/models/
+   curl -fL -o localai/models/qwen2.5-coder-1.5b-instruct-q8_0.gguf \
+     https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF/resolve/main/qwen2.5-coder-1.5b-instruct-q8_0.gguf
+   ```
+   Another model is another pair: a GGUF file and a YAML file naming it (`name:` is the name
+   Settings uses; copy the example and change `name` and `parameters.model`). Ollama's names work in
+   Settings too: `qwen2.5-coder:3b` finds `qwen2.5-coder-3b`. LocalAI does not allow `:` in a name.
+3. **Start and install the backend.** `docker compose up -d localai`, then, once:
+   `docker compose exec localai /local-ai backends install llama-cpp` and
+   `docker compose restart localai` (the running server does not see a backend installed by the
+   command). LocalAI picks the CUDA build on the GPU image. The backends take about 4.4 GB with
+   the image backend, and the download needs the internet (the `downloads` network).
+4. **Check.** `docker compose ps` until LocalAI is `healthy`, then Settings → Autocompletion:
+   it should say "Ready: qwen2.5-coder-1.5b in LocalAI". Turn Autocompletion on in Settings →
+   Plugins first.
+
+Ollama still works for autocompletion (Settings → Autocompletion → Model server), but Compose no
+longer runs it. To keep one, define it in your own `compose.override.yaml` on the `models` network
+and set `SYNAPSE_LOCAL_SERVICES=ollama=http://ollama:11434` (Synapse uses `localai` when both are
+named).
+
+### Moving from Ollama to LocalAI
+
+On a server that ran the `ollama` profile, after updating Synapse to a version with LocalAI:
+
+1. Make the folders and add the model (steps 1 and 2 above). For the model you had, say
+   `qwen2.5-coder:3b`, use `qwen2.5-coder-3b-instruct-q4_k_m.gguf` from
+   `Qwen/Qwen2.5-Coder-3B-Instruct-GGUF` and name its YAML `qwen2.5-coder-3b`: the setting needs no
+   change.
+2. In `.env`, replace `ollama` with `localai` in `COMPOSE_PROFILES`, and remove any
+   `SYNAPSE_LOCAL_SERVICES` that names Ollama (the default is `localai=http://localai:8080`).
+3. `docker compose up -d --remove-orphans` stops Ollama and starts LocalAI; install the backend
+   (step 3 above). Every Synapse on the `models` network now uses LocalAI.
+4. When suggestions work, delete Ollama's models: `docker volume rm synapse_ollama` (the `ollama`
+   volume of earlier versions), or the folder you mounted instead.
+
+Going back: set `COMPOSE_PROFILES` and `SYNAPSE_LOCAL_SERVICES` as before, and keep the Ollama
+service in `compose.override.yaml`.
+
+## Model servers next to Synapse: local services
+
+Autocompletion sends note text only to a model server on "this computer", meaning loopback
+addresses (`plugins/autocompletion/server/client.py`, `local_url`). In Docker, LocalAI is another
+container: `http://localai:8080`. The deployment names it with `--local-service NAME=URL`
+(repeatable) or `SYNAPSE_LOCAL_SERVICES="localai=http://localai:8080"` (entries separated by
+commas or spaces; a flag wins over the variable for the same name). `compose.yaml` sets the
+variable.
 
 - **Only from whoever starts the server.** A local service is never set in Settings. A device with
   a stolen cookie could otherwise point the server at addresses inside its network.
@@ -85,8 +139,9 @@ flag wins over the variable for the same name). `compose.yaml` sets the variable
   gap and refuses embedded credentials. Other ports on that host stay out of reach, and so does the
   service for plugins without the permission. `plugin.http.local_service(name)` gives a plugin the
   address (plugin API 1.12, [plugins](plugins.md#reaching-the-web)).
-- **Autocompletion** uses `local_service("ollama")` in place of its address setting. Settings →
-  Autocompletion then shows it read-only, with where it comes from.
+- **Autocompletion** uses `local_service("localai")` (or else `local_service("ollama")`) in place
+  of its server and address settings. Settings → Autocompletion then shows them read-only, with
+  where they come from.
 
 ## The image
 
@@ -121,8 +176,8 @@ host's firewall (ufw); if you ever publish one, bind it to `127.0.0.1`.
 | Network | Who is on it | Why |
 |---|---|---|
 | `tunnel` | Synapse, cloudflared | the tunnel's requests; Synapse's own lookups on the web |
-| `models` (`internal`) | Synapse, Ollama | suggestions; no way out to the internet, and the tunnel cannot reach Ollama (it has no authentication) |
-| `downloads` | Ollama | `ollama pull` |
+| `models` (`internal`) | Synapse, LocalAI | suggestions; no way out to the internet, and the tunnel cannot reach LocalAI (it has no authentication) |
+| `downloads` | LocalAI | installing backends (and models, if you let LocalAI download them) |
 | `updates` (`internal`) | Synapse, the updater | Update Now; nothing else can reach the updater, which has the Docker socket |
 | `updater-web` | the updater | `git ls-remote` for the branch's newest commit |
 
@@ -132,15 +187,15 @@ folder is refused over 90 MB (`MAX_PDF_BYTES`).
 ## Two libraries on one server
 
 Each Synapse instance needs its own service, data folder, public hostname (`--public-url`) and
-therefore its own passkeys, which belong to a hostname. Keep one Ollama for all of them: two would
+therefore its own passkeys, which belong to a hostname. Keep one LocalAI for all of them: two would
 each load the model into GPU memory. For a second instance, add a service like `synapse` with its
 own `SYNAPSE_DATA`, `--public-url`, and a tunnel network of its own shared with cloudflared. Then
 add a route for its hostname to `http://<service>:8000`. Joining the `models` network gives it the
-same Ollama. Separate tunnel networks keep the instances from reaching each other. Even on a shared
+same LocalAI. Separate tunnel networks keep the instances from reaching each other. Even on a shared
 network, every request between them would need a sign-in. One updater can update them all: list
 the services in `UPDATER_SERVICES` and put each on the `updates` network.
 
-Keep a server's own setup (more instances, a published Ollama port, real hostnames) out of the
+Keep a server's own setup (more instances, a published LocalAI port, real hostnames) out of the
 repository: in a `compose.override.yaml` next to `compose.yaml` (git ignores it and Compose reads
 it), or in a folder of its own with its own `compose.yaml` and `.env` that builds from GitHub
 (`SYNAPSE_SOURCE`). Keeping the library out of a checkout means nothing run there, such as
@@ -161,6 +216,9 @@ it), or in a folder of its own with its own `compose.yaml` and `.env` that build
   "HTTP Host Header" in the route (or set it to the public name).
 - **The container restarts and the log says "dubious ownership" or "Permission denied"**:
   `SYNAPSE_UID`/`SYNAPSE_GID` are not the data folder's owner.
+- **Settings → Autocompletion lists the model, but suggestions fail with "backend not found"** (or
+  similar): LocalAI's backend is missing. Install it and restart LocalAI (step 3 of
+  [LocalAI](#localai-for-autocompletion)); `docker compose logs localai` shows what it tried.
 - **`could not select device driver "nvidia"`**: install the NVIDIA Container Toolkit, run
   `sudo nvidia-ctk runtime configure --runtime=docker` and restart Docker.
 - **From the host**, `curl http://<container-ip>:8000/api/items` answers 403 (the Host is the

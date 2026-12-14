@@ -1,0 +1,13 @@
+# Autocompletion's default model in LocalAI. Copy this file into LocalAI's models folder
+# (localai/models/ next to compose.yaml) with the model file it names: docs/docker.md.
+#   curl -fL -o localai/models/qwen2.5-coder-1.5b-instruct-q8_0.gguf \
+#     https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF/resolve/main/qwen2.5-coder-1.5b-instruct-q8_0.gguf
+# The name is the one Settings → Autocompletion uses ("qwen2.5-coder:1.5b" from Ollama matches it
+# too). No prompt template: Synapse writes the fill-in-the-middle prompt itself.
+name: qwen2.5-coder-1.5b
+backend: llama-cpp
+context_size: 4096
+f16: true
+gpu_layers: 99
+parameters:
+  model: qwen2.5-coder-1.5b-instruct-q8_0.gguf

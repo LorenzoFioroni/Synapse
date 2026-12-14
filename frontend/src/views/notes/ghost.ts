@@ -13,7 +13,7 @@ import { suggestionContext } from './suggestionContext.js';
 import { type Ghost, canSuggestAt, consumeTyped, contextAround, nextWord } from './ghostLogic.js';
 
 export interface GhostSource {
-  /** Suggestions may be asked for now (setting on, Ollama and the model there). */
+  /** Suggestions may be asked for now (setting on, the model server and the model there). */
   ready(): boolean;
   /** The suggestion for the cursor between ``prefix`` and ``suffix`` ('' for none). */
   complete(prefix: string, suffix: string, signal: AbortSignal, context?: SuggestionContext): Promise<string>;

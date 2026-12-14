@@ -102,7 +102,7 @@ In `.env`:
 SYNAPSE_SOURCE=https://github.com/owner/Synapse.git#main
 SYNAPSE_UPDATER_TOKEN=<openssl rand -hex 32>
 UPDATER_PROJECT_DIR=<this folder's absolute path: pwd>
-COMPOSE_PROFILES=updater        # with ollama: ollama,updater
+COMPOSE_PROFILES=updater        # with LocalAI: localai,updater
 ```
 
 Then run `docker compose up -d --build`. The first build has no commit to name, so Settings shows

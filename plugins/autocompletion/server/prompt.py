@@ -1,4 +1,5 @@
-"""The text around the cursor → an Ollama request, and the model's answer → the suggestion shown.
+"""The text around the cursor → a request (Ollama's or an OpenAI-style one, as LocalAI serves), and
+the model's answer → the suggestion shown.
 
 Pure functions, so they are tested without a model.
 """
@@ -37,15 +38,72 @@ def current_line(prefix: str) -> str:
     return prefix[prefix.rfind("\n") + 1 :]
 
 
+# Fill-in-the-middle prompts by model family, for servers whose API takes the prompt as it is
+# (LocalAI's /v1/completions): (the words in the model's name, the prompt, tokens that end it).
+# Ollama writes these itself from the model's template.
+_FIM = (
+    (
+        ("qwen", "coder"),
+        "<|fim_prefix|>{prefix}<|fim_suffix|>{suffix}<|fim_middle|>",
+        ["<|endoftext|>", "<|fim_pad|>", "<|file_sep|>", "<|im_end|>"],
+    ),
+    (("codegemma",), "<|fim_prefix|>{prefix}<|fim_suffix|>{suffix}<|fim_middle|>", ["<|file_separator|>", "<eos>"]),
+    (("starcoder",), "<fim_prefix>{prefix}<fim_suffix>{suffix}<fim_middle>", ["<|endoftext|>", "<file_sep>"]),
+    (("codestral",), "[SUFFIX]{suffix}[PREFIX]{prefix}", ["</s>"]),
+    (
+        ("deepseek", "coder"),
+        "<｜fim▁begin｜>{prefix}<｜fim▁hole｜>{suffix}<｜fim▁end｜>",
+        ["<｜end▁of▁sentence｜>", "<|EOT|>"],
+    ),
+)
+
+
+def fim_format(model: str) -> tuple[str, list[str]] | None:
+    """The fill-in-the-middle prompt of ``model`` (by its name) and its end tokens, or None."""
+    name = model.lower()
+    for words, template, stop in _FIM:
+        if all(w in name for w in words):
+            return template, stop
+    return None
+
+
+def _stop(before: str, length: str) -> list[str]:
+    if current_line(before).strip():
+        # a suggestion goes to the end of this line, or of this paragraph
+        return ["\n"] if length == "line" else ["\n\n"]
+    return []
+
+
+def build_openai(model: str, prefix: str, suffix: str, *, length: str, context: object = None) -> dict:
+    """The /v1/completions payload: the model's own fill-in-the-middle prompt when Synapse knows it,
+    else the text before the cursor to continue."""
+    before, after = prefix_with_context(prefix, context, PREFIX_CHARS), _head(suffix, SUFFIX_CHARS)
+    stop = _stop(before, length)
+    fim = fim_format(model)
+    text = before
+    if fim:
+        template, ends = fim
+        # As with Ollama: an empty suffix would let the model write a whole new file; a line end
+        # keeps it filling in.
+        text = template.format(prefix=before, suffix=after or "\n")
+        stop = stop + ends
+    # OpenAI-style servers take at most four stop sequences.
+    return {
+        "model": model,
+        "prompt": text,
+        "max_tokens": MAX_TOKENS.get(length, 64),
+        "temperature": 0.2,
+        "top_p": 0.9,
+        "stop": stop[:4],
+    }
+
+
 def build(
     model: str, prefix: str, suffix: str, *, fim: bool, thinking: bool, length: str, context: object = None
 ) -> dict:
-    """The /api/generate payload (without stream and keep_alive)."""
+    """The Ollama /api/generate payload (without stream and keep_alive)."""
     before, after = prefix_with_context(prefix, context, PREFIX_CHARS), _head(suffix, SUFFIX_CHARS)
-    stop = []
-    if current_line(before).strip():
-        # a suggestion goes to the end of this line, or of this paragraph
-        stop = ["\n"] if length == "line" else ["\n\n"]
+    stop = _stop(before, length)
     options = {"temperature": 0.2, "top_p": 0.9, "num_predict": MAX_TOKENS.get(length, 64), "stop": stop}
     if fim:
         # An empty suffix would make Ollama fall back to the model's chat template, which answers
