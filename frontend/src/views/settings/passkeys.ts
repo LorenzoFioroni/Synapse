@@ -1,5 +1,6 @@
 // Settings → Devices → Passkeys: add a passkey, so that devices can sign in without a pairing code
 // (frontend/signin.html), and remove one. See backend/access/passkeys.py.
+import { passkeyPrompt } from '../../access/passkeyPrompt.js';
 import { api } from '../../api.js';
 import { icon } from '../../icons.js';
 import { confirmDialog, promptDialog } from '../../ui/dialog.js';
@@ -63,7 +64,7 @@ async function addPasskey(view: HTMLElement): Promise<void> {
       timeout: o.timeout,
     };
     await withPendingStatus('Save your new passkey in your browser or password manager…', async () => {
-      const cred = await navigator.credentials.create({ publicKey }) as PublicKeyCredential | null;
+      const cred = await passkeyPrompt(() => navigator.credentials.create({ publicKey })) as PublicKeyCredential | null;
       if (!cred) return;
       const r = cred.response as AuthenticatorAttestationResponse;
       await api.addPasskey({ id: cred.id, clientDataJSON: b64url(r.clientDataJSON), attestationObject: b64url(r.attestationObject) });

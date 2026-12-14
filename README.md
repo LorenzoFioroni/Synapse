@@ -20,7 +20,7 @@ TypeScript frontend. Everything runs on your machine.
   accept within five seconds. Requests never wait for a later reconnect. Otherwise retrieval uses
   the server's network.
 - 🔎 **Find the passage you remember** — search metadata and PDF full text, then organise
-  your collection with folders, coloured tags and smart folders.
+  your collection with folders in the order you choose, coloured tags and smart folders.
 - 🖍️ **Read, highlight, capture** — annotate PDFs with highlights, drawings and comments,
   and send quotes or snapshots straight into your notes. PDFs reopen where you left them, page navigation stays centred, and
   annotation tools keep their positions when colour and size controls appear.

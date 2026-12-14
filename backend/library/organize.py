@@ -3,6 +3,7 @@
 * Folders form a tree. An item can be in any number of folders: ``paper_folders``
   stores only (paper id, folder id) links, so the item's data and PDFs exist once
   no matter how many folders show it; an item does not have to be in any folder.
+  ``position`` orders the folders of one parent, as the person arranged them.
 * Tags are many-to-many (``paper_tags``); names are unique ignoring case.
 * Smart folders are saved searches (query + scope), evaluated on demand.
 """
@@ -89,6 +90,35 @@ def _touch(c: sqlite3.Connection, paper_ids) -> None:
 
 
 # =================================================================== folders
+def _parent_is(parent_id) -> str:
+    return "parent_id IS NULL" if parent_id is None else "parent_id = ?"
+
+
+def _siblings(c: sqlite3.Connection, parent_id) -> list[int]:
+    """The folders of ``parent_id``, in their order."""
+    q = "SELECT id FROM folders WHERE " + _parent_is(parent_id) + " ORDER BY position, name COLLATE NOCASE, id"
+    return [r[0] for r in c.execute(q, [] if parent_id is None else [parent_id])]
+
+
+def _number(c: sqlite3.Connection, ids) -> None:
+    c.executemany("UPDATE folders SET position = ? WHERE id = ?", [(i + 1, fid) for i, fid in enumerate(ids)])
+
+
+def number_folders_alphabetically(c: sqlite3.Connection) -> None:
+    """Older versions showed folders in alphabetical order and kept ``position`` as the creation
+    order across the whole library; give every parent's folders the order people saw."""
+    parents = {r[0] for r in c.execute("SELECT DISTINCT parent_id FROM folders")}
+    for parent in parents:
+        ids = [
+            r[0]
+            for r in c.execute(
+                "SELECT id FROM folders WHERE " + _parent_is(parent) + " ORDER BY name COLLATE NOCASE, id",
+                [] if parent is None else [parent],
+            )
+        ]
+        _number(c, ids)
+
+
 class FolderRepository:
     def __init__(self, db: Database, private: PrivateFolders | None = None):
         self.db = db
@@ -177,14 +207,19 @@ class FolderRepository:
             if parent_id is not None and not c.execute("SELECT 1 FROM folders WHERE id = ?", (parent_id,)).fetchone():
                 raise NotFound(f"folder {parent_id}")
             self._check_sibling_name(c, name, parent_id)
-            pos = c.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM folders").fetchone()[0]
+            pos = c.execute(
+                "SELECT COALESCE(MAX(position), 0) + 1 FROM folders WHERE " + _parent_is(parent_id),
+                [] if parent_id is None else [parent_id],
+            ).fetchone()[0]
             fid = c.execute(
                 "INSERT INTO folders (name, parent_id, position, date_added) VALUES (?, ?, ?, ?)",
                 (name, parent_id, pos, utcnow()),
             ).lastrowid
         return self.get(fid)
 
-    def update(self, folder_id: int, *, name: str | None = None, parent_id="__keep__") -> dict:
+    def update(self, folder_id: int, *, name: str | None = None, parent_id="__keep__", before="__keep__") -> dict:
+        """Rename or move a folder. ``before`` places it in front of that folder of its (new) parent,
+        or last for None; a folder moved to another parent without ``before`` goes last there."""
         cur = self.get(folder_id)
         self._require_open([folder_id])
         new_parent = cur["parent_id"] if parent_id == "__keep__" else parent_id
@@ -196,7 +231,31 @@ class FolderRepository:
         with self.db.session() as c:
             self._check_sibling_name(c, new_name, new_parent, exclude=folder_id)
             c.execute("UPDATE folders SET name = ?, parent_id = ? WHERE id = ?", (new_name, new_parent, folder_id))
+            if before != "__keep__" or new_parent != cur["parent_id"]:
+                order = [f for f in _siblings(c, new_parent) if f != folder_id]
+                if before in (None, "__keep__"):
+                    order.append(folder_id)
+                elif before in order:
+                    order.insert(order.index(before), folder_id)
+                else:
+                    raise OrganizeError("A folder can only be placed next to a folder of the same parent")
+                _number(c, order)
         return self.get(folder_id)
+
+    def sort(self, parent_id: int | None = None) -> None:
+        """Put the folders of ``parent_id`` (the top level for None) in alphabetical order."""
+        if parent_id is not None:
+            self.get(parent_id)
+            self._require_open([parent_id])
+        with self.db.session() as c:
+            ids = [
+                r[0]
+                for r in c.execute(
+                    "SELECT id FROM folders WHERE " + _parent_is(parent_id) + " ORDER BY name COLLATE NOCASE, id",
+                    [] if parent_id is None else [parent_id],
+                )
+            ]
+            _number(c, ids)
 
     def delete(self, folder_id: int) -> int:
         """Delete a folder and its subfolders. Their items stay in the library (and in any

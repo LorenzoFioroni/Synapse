@@ -171,9 +171,14 @@ export const api = {
   rebuildFulltext: () => request('POST', '/api/fulltext/rebuild'),
   syncFulltext: () => request('POST', '/api/fulltext/sync'),
 
+  /** Show the installed app's window again (macOS, on the computer running Synapse). */
+  showAppWindow: () => request<{ shown: boolean }>('POST', '/api/window/front'),
+
   // folders · tags · smart folders
   createFolder: (name: string, parentId: number | null = null) => request<Folder>('POST', '/api/folders', { name, parent_id: parentId }),
-  updateFolder: (id: number, data: { name?: string; parent_id?: number | null; position?: number }) => request('PATCH', `/api/folders/${id}`, data),
+  /** ``before``: the folder of the same parent to place it in front of; null puts it last. */
+  updateFolder: (id: number, data: { name?: string; parent_id?: number | null; before?: number | null }) => request('PATCH', `/api/folders/${id}`, data),
+  sortFolders: (parentId: number | null) => request('POST', '/api/folders/sort', { parent_id: parentId }),
   deleteFolder: (id: number) => request('DELETE', `/api/folders/${id}`),
   changeFolders: (ids: string[], add: number[] = [], remove: number[] = []) => libraryOffline.folders(ids, add, remove, () => request('POST', '/api/items/folders', { ids, add, remove })),
   tagItems: (ids: string[], add: string[] = [], remove: string[] = []) => libraryOffline.tags(ids, add, remove, () => request('POST', '/api/items/tags', { ids, add, remove })),

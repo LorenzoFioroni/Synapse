@@ -247,7 +247,8 @@ export function folderTree(): (Folder & { depth: number; hasChildren: boolean })
   for (const f of state.sidebar.folders) (kids[f.parent_id ?? 'root'] ||= []).push(f);
   const out: (Folder & { depth: number; hasChildren: boolean })[] = [];
   const walk = (parent: number | 'root', depth: number) => {
-    for (const f of (kids[parent] || []).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))) {
+    // in the order the person arranged them (the server starts from alphabetical order)
+    for (const f of (kids[parent] || []).sort((a, b) => a.position - b.position || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))) {
       const children = kids[f.id] || [];
       out.push({ ...f, depth, hasChildren: children.length > 0 });
       walk(f.id, depth + 1);

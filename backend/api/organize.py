@@ -41,7 +41,16 @@ def update_folder(fid):
         kwargs["name"] = d["name"]
     if "parent_id" in d:
         kwargs["parent_id"] = _int_or_none(d["parent_id"])
+    if "before" in d:
+        kwargs["before"] = _int_or_none(d["before"])
     return _guard(lambda: jsonify(svc().folders.update(fid, **kwargs)))
+
+
+@bp.post("/folders/sort")
+def sort_folders():
+    """Put the folders of ``parent_id`` (the top level when missing) in alphabetical order."""
+    svc().folders.sort(_int_or_none(body().get("parent_id")))
+    return jsonify(ok=True)
 
 
 @bp.delete("/folders/<int:fid>")

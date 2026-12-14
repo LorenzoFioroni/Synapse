@@ -2,6 +2,7 @@
 // password from Settings → Notes or a passkey, and locking or removing a lock from the notes list.
 // The server opens a note for this page only; it locks again after Settings' timeout without use,
 // when its tab closes or when the page goes away.
+import { passkeyPrompt } from '../../access/passkeyPrompt.js';
 import { api, ApiError, CLIENT_ID } from '../../api.js';
 import { icon } from '../../icons.js';
 import type { NoteLocks } from '../../types.js';
@@ -29,9 +30,9 @@ async function unlockWithPasskey(options: () => Promise<Record<string, any>>, se
   const o = await options();
   let cred: PublicKeyCredential | null;
   try {
-    cred = await navigator.credentials.get({ publicKey: {
+    cred = await passkeyPrompt(() => navigator.credentials.get({ publicKey: {
       challenge: fromB64url(o.challenge), rpId: o.rpId, allowCredentials: [],
-      userVerification: o.userVerification, timeout: o.timeout } }) as PublicKeyCredential | null;
+      userVerification: o.userVerification, timeout: o.timeout } })) as PublicKeyCredential | null;
   } catch (e) {
     if ((e as Error).name === 'NotAllowedError') return false;   // cancelled, or no passkey here
     throw e;

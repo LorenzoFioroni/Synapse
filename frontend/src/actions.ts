@@ -394,12 +394,18 @@ export async function renameFolder(id: number, name: string): Promise<boolean> {
   try { await api.updateFolder(id, { name }); await loadItems(); return true; } catch (e) { toastError(e); return false; }
 }
 
-export async function moveFolder(id: number, parentId: number | null): Promise<void> {
+/** Move a folder into ``parentId`` (the top level for null): last there, or in front of ``before``. */
+export async function moveFolder(id: number, parentId: number | null, before?: number | null): Promise<void> {
   try {
-    await api.updateFolder(id, { parent_id: parentId });
+    await api.updateFolder(id, before === undefined ? { parent_id: parentId } : { parent_id: parentId, before });
     if (parentId) state.openFolders.add(parentId);
     await loadItems();
   } catch (e) { toastError(e); }
+}
+
+/** Put the folders of ``parentId`` (the top level for null) in alphabetical order. */
+export async function sortFolders(parentId: number | null): Promise<void> {
+  try { await api.sortFolders(parentId); await loadItems(); } catch (e) { toastError(e); }
 }
 
 export async function deleteFolder(id: number): Promise<void> {

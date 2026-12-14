@@ -47,6 +47,53 @@ def test_folders_tree_and_multiple_membership(client):
     assert client.get("/api/items").get_json()["counts"]["library"] == 2
 
 
+def test_folders_keep_the_order_they_are_arranged_in(client):
+    top = lambda: [f["name"] for f in client.get("/api/folders").get_json()["folders"] if f["parent_id"] is None]
+    a, b, c = (client.post("/api/folders", json={"name": n}).get_json() for n in ("Beta", "Alpha", "Gamma"))
+    assert top() == ["Beta", "Alpha", "Gamma"]  # a new folder goes last
+    assert client.patch(f"/api/folders/{c['id']}", json={"before": a["id"]}).status_code == 200
+    assert top() == ["Gamma", "Beta", "Alpha"]
+    client.patch(f"/api/folders/{c['id']}", json={"before": None})  # last
+    assert top() == ["Beta", "Alpha", "Gamma"]
+    # into another folder: last there, or in front of one of its folders
+    sub = client.post("/api/folders", json={"name": "Sub", "parent_id": a["id"]}).get_json()
+    client.patch(f"/api/folders/{c['id']}", json={"parent_id": a["id"]})
+    client.patch(f"/api/folders/{b['id']}", json={"parent_id": a["id"], "before": sub["id"]})
+    kids = [f["name"] for f in client.get("/api/folders").get_json()["folders"] if f["parent_id"] == a["id"]]
+    assert kids == ["Alpha", "Sub", "Gamma"] and top() == ["Beta"]
+    # only next to a folder of the same parent
+    r = client.patch(f"/api/folders/{c['id']}", json={"parent_id": None, "before": sub["id"]})
+    assert r.status_code == 400
+    assert client.post("/api/folders/sort", json={"parent_id": a["id"]}).status_code == 200
+    kids = [f["name"] for f in client.get("/api/folders").get_json()["folders"] if f["parent_id"] == a["id"]]
+    assert kids == ["Alpha", "Gamma", "Sub"]
+    assert client.post("/api/folders/sort", json={"parent_id": 999}).status_code == 404
+
+
+def test_folders_of_older_versions_start_in_alphabetical_order(tmp_path):
+    """Older versions showed folders alphabetically; positions were the creation order."""
+    import sqlite3
+
+    from backend import create_app
+    from backend.config import Config
+
+    data = tmp_path / "data"
+    c = create_app(Config.from_env(data), start_indexer=False).test_client()
+    for n in ("Zeta", "alpha", "Mu"):
+        c.post("/api/folders", json={"name": n})
+    con = sqlite3.connect(data / "library.db")  # as an older version left it
+    con.execute("UPDATE folders SET position = id")
+    con.execute("PRAGMA user_version = 0")
+    con.commit()
+    con.close()
+    c = create_app(Config.from_env(data), start_indexer=False).test_client()
+    assert [f["name"] for f in c.get("/api/folders").get_json()["folders"]] == ["alpha", "Mu", "Zeta"]
+    ids = {f["name"]: f["id"] for f in c.get("/api/folders").get_json()["folders"]}
+    c.patch(f"/api/folders/{ids['Zeta']}", json={"before": ids["alpha"]})
+    c = create_app(Config.from_env(data), start_indexer=False).test_client()  # done once only
+    assert [f["name"] for f in c.get("/api/folders").get_json()["folders"]] == ["Zeta", "alpha", "Mu"]
+
+
 def test_tags(client):
     a, b = mk(client, title="A", tags=["Quantum"]), mk(client, title="B")
     assert a["tags"] == ["Quantum"]

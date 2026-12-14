@@ -119,6 +119,13 @@ class Database:
                     PRIMARY KEY (paper_id, folder_id)
                 )""")
             c.execute("CREATE INDEX IF NOT EXISTS idx_paper_folders_folder ON paper_folders(folder_id)")
+            # One-time: folders keep the order people arrange them in (``position`` among the
+            # folders of one parent); start from the alphabetical order older versions showed.
+            if c.execute("PRAGMA user_version").fetchone()[0] < 1:
+                from .organize import number_folders_alphabetically
+
+                number_folders_alphabetically(c)
+                c.execute("PRAGMA user_version = 1")
             # One-time migration from the single-folder column.
             c.execute(
                 "INSERT OR IGNORE INTO paper_folders (paper_id, folder_id) "
