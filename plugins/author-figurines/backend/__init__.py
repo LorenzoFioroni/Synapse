@@ -1,6 +1,6 @@
 """Author Figurines: every few days, the most influential authors of the library not yet collected,
-each with candidate portrait photos for the user to pick from (the figurine itself is made from
-the photo they pick, in a later step).
+each with candidate portrait photos for the user to pick from; the night after they pick one, the
+figurine's portrait is made from it (portrait.py).
 
 A run, at most once every ``every_days``:
 1. rank the library's authors (ranking.py), leaving out the user's own names, the "never" list
@@ -9,18 +9,24 @@ A run, at most once every ``every_days``:
 3. down the final ranking, look for photos (photos.py) until ``per_run`` authors have some;
    those without any are recorded as "no photo" (the user can add one) and the run moves on.
 
+An author's status: review (photos to pick from) → confirmed (picked; waits for the night) → made.
+no_photo: nothing found, or none was right (the user can add a photo); rejected: skipped or the
+wrong person, never picked again.
+
 The SerpApi key is kept in the plugin's own data, never in its settings, and is never sent back to
 the app: the settings answer to every paired device.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 from datetime import datetime, timedelta, timezone
 
-from backend.plugins import Plugin, PluginError
+from backend.plugins import HttpError, Plugin, PluginError
 
-from . import identity, photos, ranking
+from . import identity, photos, portrait, ranking
 from .store import SCHEMA
 
 TOP = 30  # candidates asked of OpenAlex in one run
@@ -36,6 +42,8 @@ def activate(plugin: Plugin) -> None:
     state = plugin.storage.json("state")
     secrets = plugin.storage.json("secrets")
     photo_dir = plugin.storage.dir / "photos"
+    prepared_dir = plugin.storage.dir / "prepared"  # the picked photo, cropped to portrait.SIZE
+    figure_dir = plugin.storage.dir / "figures"
 
     def serpapi_key() -> str | None:
         if plugin.settings.get("web_search") != "serpapi":
@@ -183,6 +191,8 @@ def activate(plugin: Plugin) -> None:
             "last_note": runs[0]["note"] if runs else "",
             "web_search": plugin.settings.get("web_search"),
             "serpapi_key_set": bool(secrets.get("serpapi_key")),
+            "model_status": state.get("model_status") or "",
+            "night": [plugin.settings.get("night_start"), plugin.settings.get("night_end")],
             "authors": authors,
         }
 
@@ -203,6 +213,161 @@ def activate(plugin: Plugin) -> None:
         else:
             secrets.delete("serpapi_key")
         return {"serpapi_key_set": bool(key)}
+
+    # ------------------------------------------------------------------ review and portraits
+    def author(key: str) -> dict:
+        rows = db.query("SELECT * FROM authors WHERE key = ?", (key,))
+        if not rows:
+            raise PluginError("No such author")
+        return rows[0]
+
+    def set_status(key: str, status: str, **fields) -> None:
+        cols = {"status": status, "updated_at": _now(), **fields}
+        with db.session() as c:
+            c.execute(
+                f"UPDATE authors SET {', '.join(f'{k} = ?' for k in cols)} WHERE key = ?",
+                (*cols.values(), key),
+            )
+
+    def drop_files(key: str, *, candidates: bool, made: bool) -> None:
+        stem = photos.file_stem(key)
+        if candidates:
+            for row in db.query("SELECT file FROM photos WHERE author = ?", (key,)):
+                (photo_dir / row["file"]).unlink(missing_ok=True)
+            with db.session() as c:
+                c.execute("DELETE FROM photos WHERE author = ?", (key,))
+        if made:
+            (prepared_dir / f"{stem}.jpg").unlink(missing_ok=True)
+            for f in figure_dir.glob(f"{stem}.*"):
+                f.unlink()
+
+    def night() -> bool:
+        return portrait.in_window(
+            int(plugin.settings.get("night_start") or 0), int(plugin.settings.get("night_end") or 0)
+        )
+
+    @plugin.job("make", retries=0)
+    def make_job(force: bool = False) -> None:
+        """Make the portraits waiting, oldest pick first, while the night lasts (or all, ``force``)."""
+        base, model = portrait.server(plugin), plugin.settings.get("image_model") or "flux-kontext"
+        waiting = db.query("SELECT key, seed FROM authors WHERE status = 'confirmed' ORDER BY confirmed_at")
+        if not waiting:
+            return
+        ok, message = portrait.status(plugin.http, base, model)
+        state.set("model_status", message)
+        if not ok:
+            plugin.log.warning("Portraits wait: %s", message)
+            return
+        for row in waiting:
+            if not force and not night():
+                break
+            stem = photos.file_stem(row["key"])
+            try:
+                image = portrait.make(
+                    plugin.http, base, model, (prepared_dir / f"{stem}.jpg").read_bytes(), row["seed"]
+                )
+            except (HttpError, OSError) as e:
+                set_status(row["key"], "confirmed", error=str(e))
+                plugin.log.warning("Portrait of %s failed: %s", row["key"], e)
+                continue
+            figure_dir.mkdir(parents=True, exist_ok=True)
+            name = f"{stem}{photos.ext_of(image) or '.png'}"
+            for old in figure_dir.glob(f"{stem}.*"):
+                old.unlink()
+            (figure_dir / name).write_bytes(image)
+            set_status(row["key"], "made", figure=name, made_at=_now(), error="", notified=1)
+            plugin.log.info("Portrait of %s made", row["key"])
+
+    @plugin.schedule("night", every="10m")
+    def at_night() -> None:
+        if night() and db.query("SELECT 1 FROM authors WHERE status = 'confirmed' LIMIT 1"):
+            plugin.jobs.enqueue("make", key="make")
+
+    def body() -> dict:
+        from flask import request
+
+        return request.get_json(silent=True) or {}
+
+    @plugin.route("/authors/<key>/choose", methods=("POST",))
+    def choose(key: str):
+        """The photo is right: ``image`` is it cropped to portrait.SIZE by the app (JPEG, base64);
+        ``photo_id`` the candidate it came from (none for a photo the user added)."""
+        a, data = author(key), body()
+        if a["status"] not in ("review", "no_photo", "confirmed", "made"):
+            raise PluginError(f"{a['name']} was skipped.")
+        try:
+            image = base64.b64decode(str(data.get("image") or ""), validate=True)
+        except (binascii.Error, ValueError):
+            image = b""
+        if not image.startswith(b"\xff\xd8\xff") or len(image) > 8 * 1024 * 1024:
+            raise PluginError("The photo must be a JPEG of at most 8 MB.")
+        photo_id = data.get("photo_id")
+        with db.session() as c:
+            c.execute("UPDATE photos SET chosen = COALESCE(id = ?, 0) WHERE author = ?", (photo_id, key))
+        prepared_dir.mkdir(parents=True, exist_ok=True)
+        (prepared_dir / f"{photos.file_stem(key)}.jpg").write_bytes(image)
+        set_status(key, "confirmed", confirmed_at=_now(), error="", notified=1)
+        return {"status": "confirmed"}
+
+    @plugin.route("/authors/<key>/none", methods=("POST",))
+    def none_right(key: str):
+        """None of the photos is this person: they are deleted; the user may add one."""
+        author(key)
+        drop_files(key, candidates=True, made=False)
+        set_status(key, "no_photo", notified=1)
+        return {"status": "no_photo"}
+
+    @plugin.route("/authors/<key>/skip", methods=("POST",))
+    def skip(key: str):
+        """Skip this author, or remove a figurine of the wrong person: never picked again."""
+        author(key)
+        drop_files(key, candidates=True, made=True)
+        set_status(key, "rejected", figure=None)
+        return {"status": "rejected"}
+
+    @plugin.route("/authors/<key>/regenerate", methods=("POST",))
+    def regenerate(key: str):
+        a = author(key)
+        if not (prepared_dir / f"{photos.file_stem(key)}.jpg").is_file():
+            raise PluginError(f"Pick a photo of {a['name']} first.")
+        set_status(key, "confirmed", seed=int(a["seed"] or 1) + 1, confirmed_at=_now(), error="")
+        return {"status": "confirmed"}
+
+    @plugin.route("/make-now", methods=("POST",))
+    def make_now():
+        plugin.jobs.enqueue("make", True, key="make-now")
+        return {"queued": True}
+
+    @plugin.route("/model-status")
+    def model_status():
+        base, model = portrait.server(plugin), plugin.settings.get("image_model") or "flux-kontext"
+        ok, message = portrait.status(plugin.http, base, model)
+        state.set("model_status", message)
+        return {"ok": ok, "message": message}
+
+    @plugin.route("/notified", methods=("POST",))
+    def notified():
+        """The app told the user about these authors (``keys``) at this stage (``stage``: 1 or 2)."""
+        data = body()
+        stage = 2 if data.get("stage") == 2 else 1
+        keys = [str(k) for k in data.get("keys") or []][:100]
+        with db.session() as c:
+            c.executemany(
+                "UPDATE authors SET notified = ? WHERE key = ? AND notified < ?", [(stage, k, stage) for k in keys]
+            )
+        return None
+
+    @plugin.route("/figure/<key>")
+    def figure(key: str):
+        from flask import send_file
+
+        name = author(key).get("figure")
+        path = figure_dir / name if name else None
+        if not path or not path.is_file() or path.parent != figure_dir:
+            raise PluginError("No figurine yet")
+        response = send_file(path, max_age=3600)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
 
     @plugin.route("/photo/<int:photo_id>")
     def photo(photo_id: int):

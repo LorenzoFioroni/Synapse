@@ -208,8 +208,15 @@ These are contributed plugins, off until turned on; safe mode stops them:
   Google Images through SerpApi with the user's key (kept in the plugin's data, never returned to
   the app), `"Given Family" Institution` with the face filter, results on the institution's site
   first, downloaded with `"web-images"`. *Your author names* and *Never make a figurine of* leave
-  people out. Settings shows the authors picked and their photos, and **Find Now**. Picking a
-  photo and making the figurine come next.
+  people out. Settings shows the authors picked and their photos, and **Find Now**.
+  The user picks the right photo (**This is them**), or **None of these**, **Add a photo** or
+  **Skip this author**; the app crops it to 944×1104 and sends it as a JPEG, so the server needs no
+  image library. The night after (*Make figurines from/until*, default 03:00–06:00, this
+  computer's time), FLUX.1 Kontext in LocalAI (*Image model*, default `flux-kontext`; the
+  deployment's `localai` service, else *LocalAI address* on this computer) turns it into a stylized
+  3D portrait, one at a time ([Docker](docker.md#the-image-model-for-author-figurines)). **Make
+  Again** uses another seed; **Wrong person: remove** deletes the images and never picks the author
+  again. The app notifies when photos wait for review and when a figurine is made.
 - **Citation Counts** (`plugins/citation-counts`): how often each paper is cited, from OpenAlex
   and Semantic Scholar, as a *Citations* column, a search filter (`citations:>100`, also in smart
   folders and for Claude) and a row in the item pane. New papers get their count soon after they

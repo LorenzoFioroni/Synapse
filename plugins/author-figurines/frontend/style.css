@@ -7,3 +7,8 @@
 [data-plugin="author-figurines"] .fg-epic { color: #8a4fd8; }
 [data-plugin="author-figurines"] .fg-rare { color: #2b7bd6; }
 [data-plugin="author-figurines"] .fg-common { color: var(--text-2); }
+[data-plugin="author-figurines"] .fg-photo .btn { margin-top: 6px; width: 100%; justify-content: center; }
+[data-plugin="author-figurines"] .fg-figure img { width: 150px; height: 176px; }
+[data-plugin="author-figurines"] .fg-figure { width: 150px; }
+[data-plugin="author-figurines"] .fg-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+[data-plugin="author-figurines"] .fg-actions:empty { display: none; }

@@ -1,6 +1,7 @@
 """The Author Figurines plugin (plugins/author-figurines) against fake OpenAlex, Wikidata, Commons
 and SerpApi answers: who is ranked first, how people are told apart, which photos are kept."""
 
+import base64
 import importlib
 import json
 import time
@@ -12,6 +13,8 @@ from backend.plugins import http as H
 
 PID = "author-figurines"
 ranking = importlib.import_module("plugins.author-figurines.backend.ranking")
+portrait = importlib.import_module("plugins.author-figurines.backend.portrait")
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 300
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 500
 
 
@@ -49,6 +52,8 @@ class Web:
             "10.1000/ising.3": [roe, doe],
         }
         self.serp_status = 200
+        self.models = ["flux-kontext"]
+        self.generated: list[dict] = []
         self.calls: list[tuple[str, str, dict]] = []
 
     def __call__(self, method, url, headers=None, **kw):
@@ -128,6 +133,11 @@ class Web:
             return FakeResp(200, {"images_results": results})
         if host in ("upload.wikimedia.org", "news.example.com", "people.example.edu"):
             return FakeResp(200, JPEG, {"Content-Type": "image/jpeg"})
+        if host == "127.0.0.1" and path == "/v1/models":
+            return FakeResp(200, {"data": [{"id": m} for m in self.models]})
+        if host == "127.0.0.1" and path == "/v1/images/generations":
+            self.generated.append(kw["json"])
+            return FakeResp(200, {"data": [{"b64_json": base64.b64encode(PNG).decode()}]})
         if host == "broken.example.com":
             return FakeResp(200, b"<html>", {"Content-Type": "text/html"})
         raise AssertionError(url)
@@ -142,6 +152,7 @@ def _bundled(bundled):
 def web(monkeypatch):
     w = Web()
     monkeypatch.setattr(H.requests, "request", w)
+    monkeypatch.setattr(H, "_local_request", w)  # LocalAI, on this computer
     monkeypatch.setattr(H, "DEFAULT_GAP", 0)
     return w
 
@@ -259,3 +270,59 @@ def test_candidates_weigh_position_library_and_note_citations():
         ranking.rarity(1, 3) == "legendary" and ranking.rarity(2, 10) == "epic" and ranking.rarity(10, 10) == "common"
     )
     assert ranking.key_of_display("José Álvarez-Ruiz") == "alvarezruiz|j"
+
+
+# ----------------------------------------------------------------- review and portraits
+def test_pick_a_photo_and_make_the_figurine(client, svc, web):
+    start(client, svc, per_run=1)
+    library(client)
+    (doe,) = run(client)["authors"]
+    url = f"/api/plugins/{PID}/authors/doe%7Cj"
+    assert client.post(f"{url}/choose", json={"image": base64.b64encode(b"<html>").decode()}).status_code == 400
+    picked = base64.b64encode(JPEG).decode()
+    assert client.post(f"{url}/choose", json={"photo_id": doe["photos"][0]["id"], "image": picked}).status_code == 200
+    st = client.get(f"/api/plugins/{PID}/status").get_json()
+    assert st["authors"][0]["status"] == "confirmed" and st["authors"][0]["photos"][0]["chosen"] == 1
+    assert client.get(f"/api/plugins/{PID}/model-status").get_json()["ok"]
+    client.post(f"/api/plugins/{PID}/make-now")
+    st = wait_for(client, lambda s: s["authors"][0]["status"] == "made")
+    (sent,) = web.generated
+    assert sent["model"] == "flux-kontext" and sent["size"] == "944x1104" and sent["ref_images"] == [picked]
+    assert sent["seed"] == 1 and "Pixar-like" in sent["prompt"] and "beard" not in sent["prompt"]
+    assert client.get(f"/api/plugins/{PID}/figure/doe%7Cj").data == PNG
+    # again with another seed, at the next night
+    client.post(f"{url}/regenerate")
+    assert client.get(f"/api/plugins/{PID}/status").get_json()["authors"][0]["status"] == "confirmed"
+    client.post(f"/api/plugins/{PID}/make-now")
+    wait_for(client, lambda s: s["authors"][0]["status"] == "made")
+    assert web.generated[-1]["seed"] == 2
+    # the wrong person: removed, and never picked again
+    client.post(f"{url}/skip")
+    assert client.get(f"/api/plugins/{PID}/figure/doe%7Cj").status_code == 400
+    assert client.get(f"/api/plugins/{PID}/status").get_json()["authors"][0]["status"] == "rejected"
+
+
+def test_none_of_these_and_a_missing_model(client, svc, web):
+    web.models = ["qwen2.5-coder-1.5b"]
+    start(client, svc, per_run=1)
+    library(client)
+    run(client)
+    url = f"/api/plugins/{PID}/authors/doe%7Cj"
+    client.post(f"{url}/none")
+    st = client.get(f"/api/plugins/{PID}/status").get_json()
+    assert st["authors"][0]["status"] == "no_photo" and st["authors"][0]["photos"] == []
+    # a photo the user adds
+    client.post(f"{url}/choose", json={"image": base64.b64encode(JPEG).decode()})
+    client.post(f"/api/plugins/{PID}/make-now")
+    st = wait_for(client, lambda s: "no model named flux-kontext" in s["model_status"])
+    assert st["authors"][0]["status"] == "confirmed" and not web.generated
+
+
+def test_the_night_window():
+    from datetime import datetime
+
+    at = lambda h: datetime(2026, 12, 14, h, 30)  # noqa: E731
+    assert portrait.in_window(3, 6, at(3)) and portrait.in_window(3, 6, at(5)) and not portrait.in_window(3, 6, at(6))
+    assert (
+        portrait.in_window(22, 5, at(23)) and portrait.in_window(22, 5, at(2)) and not portrait.in_window(22, 5, at(12))
+    )

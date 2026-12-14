@@ -1,10 +1,10 @@
 {
   "id": "author-figurines",
   "name": "Author Figurines",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "api": "^1.17",
   "author": "Synapse",
-  "description": "Every week, the most influential authors of your library become collectible figurines: a portrait photo found online, which you confirm, turned into a stylized 3D portrait by an image model on your own server.",
+  "description": "Every week, the most influential authors of your library become collectible figurines: a portrait photo found online, which you pick, turned into a stylized 3D portrait by FLUX Kontext in LocalAI on your own server, the night after.",
   "backend": "backend",
   "frontend": "frontend/index.ts",
   "styles": "frontend/style.css",
@@ -15,10 +15,15 @@
       "commons.wikimedia.org",
       "upload.wikimedia.org",
       "serpapi.com",
-      "web-images"
+      "web-images",
+      "loopback"
     ],
-    "library": ["read"],
-    "notes": ["read"]
+    "library": [
+      "read"
+    ],
+    "notes": [
+      "read"
+    ]
   },
   "settings": [
     {
@@ -56,8 +61,48 @@
       "type": "choice",
       "label": "Photo search on the web",
       "description": "Where to look for photos when Wikimedia Commons has none.",
-      "options": [["serpapi", "Google Images (SerpApi)"], ["none", "Wikimedia Commons only"]],
+      "options": [
+        [
+          "serpapi",
+          "Google Images (SerpApi)"
+        ],
+        [
+          "none",
+          "Wikimedia Commons only"
+        ]
+      ],
       "default": "serpapi"
+    },
+    {
+      "key": "night_start",
+      "type": "int",
+      "label": "Make figurines from (hour)",
+      "description": "Figurines are made at night, the night after you pick the photo: the image model takes the GPU for about two minutes each, and Autocompletion waits meanwhile.",
+      "default": 3,
+      "min": 0,
+      "max": 23
+    },
+    {
+      "key": "night_end",
+      "type": "int",
+      "label": "Make figurines until (hour)",
+      "default": 6,
+      "min": 0,
+      "max": 23
+    },
+    {
+      "key": "image_model",
+      "type": "text",
+      "label": "Image model",
+      "description": "A FLUX.1 Kontext model in LocalAI (see docs/docker.md).",
+      "default": "flux-kontext"
+    },
+    {
+      "key": "image_server",
+      "type": "text",
+      "label": "LocalAI address",
+      "description": "Where LocalAI listens, on this computer. Not used when Synapse's server names LocalAI itself (Docker).",
+      "default": "http://127.0.0.1:8080"
     }
   ]
 }
