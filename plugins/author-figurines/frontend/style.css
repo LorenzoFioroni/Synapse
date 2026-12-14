@@ -1,0 +1,9 @@
+[data-plugin="author-figurines"] .fg-photos { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; }
+[data-plugin="author-figurines"] .fg-photo { margin: 0; width: 120px; font-size: var(--fs-xs); color: var(--text-2); }
+[data-plugin="author-figurines"] .fg-photo img { width: 120px; height: 150px; object-fit: cover; border-radius: var(--radius-sm); display: block; background: var(--bg-hover); }
+[data-plugin="author-figurines"] .fg-photo figcaption { margin-top: 4px; line-height: 1.3; }
+[data-plugin="author-figurines"] .fg-rarity { font-size: var(--fs-xs); font-weight: 600; text-transform: capitalize; padding: 1px 6px; border-radius: 999px; margin-left: 6px; border: 1px solid currentColor; }
+[data-plugin="author-figurines"] .fg-legendary { color: #c28a00; }
+[data-plugin="author-figurines"] .fg-epic { color: #8a4fd8; }
+[data-plugin="author-figurines"] .fg-rare { color: #2b7bd6; }
+[data-plugin="author-figurines"] .fg-common { color: var(--text-2); }

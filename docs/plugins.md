@@ -195,6 +195,21 @@ installed plugins under **Plugins**.
 
 These are contributed plugins, off until turned on; safe mode stops them:
 
+- **Author Figurines** (`plugins/author-figurines`, API 1.17, first part): every few days
+  (*Days between new authors*, default 7) the most influential authors of the library not picked
+  yet (*Authors each time*, default 2), each with up to four candidate portrait photos. Influence is
+  mostly personal: each library paper adds 1, plus 0.5 per library paper citing it and 1 per note
+  citing it, weighted by the author's place (first or last 1, middle 0.5, teams over 20 authors
+  0.1); authors need two papers in the library. The 30 best are looked up in OpenAlex by their
+  papers' DOIs (disambiguated author, ORCID, institution, citations; the final score is 75 %
+  personal, 25 % log citations) and ranked; rarity follows the rank (top 5 % legendary, then
+  15 % epic, 30 % rare). Photos: Wikimedia Commons through Wikidata, only for a person found from
+  their ORCID or a paper's DOI (never by name alone), only free licences, with credit kept; then
+  Google Images through SerpApi with the user's key (kept in the plugin's data, never returned to
+  the app), `"Given Family" Institution` with the face filter, results on the institution's site
+  first, downloaded with `"web-images"`. *Your author names* and *Never make a figurine of* leave
+  people out. Settings shows the authors picked and their photos, and **Find Now**. Picking a
+  photo and making the figurine come next.
 - **Citation Counts** (`plugins/citation-counts`): how often each paper is cited, from OpenAlex
   and Semantic Scholar, as a *Citations* column, a search filter (`citations:>100`, also in smart
   folders and for Claude) and a row in the item pane. New papers get their count soon after they

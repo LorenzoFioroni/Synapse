@@ -1,0 +1,63 @@
+{
+  "id": "author-figurines",
+  "name": "Author Figurines",
+  "version": "0.1.0",
+  "api": "^1.17",
+  "author": "Synapse",
+  "description": "Every week, the most influential authors of your library become collectible figurines: a portrait photo found online, which you confirm, turned into a stylized 3D portrait by an image model on your own server.",
+  "backend": "backend",
+  "frontend": "frontend/index.ts",
+  "styles": "frontend/style.css",
+  "permissions": {
+    "network": [
+      "api.openalex.org",
+      "www.wikidata.org",
+      "commons.wikimedia.org",
+      "upload.wikimedia.org",
+      "serpapi.com",
+      "web-images"
+    ],
+    "library": ["read"],
+    "notes": ["read"]
+  },
+  "settings": [
+    {
+      "key": "every_days",
+      "type": "int",
+      "label": "Days between new authors",
+      "default": 7,
+      "min": 1,
+      "max": 90
+    },
+    {
+      "key": "per_run",
+      "type": "int",
+      "label": "Authors each time",
+      "default": 2,
+      "min": 1,
+      "max": 5
+    },
+    {
+      "key": "own_names",
+      "type": "multi",
+      "label": "Your author names",
+      "description": "Your own names as they appear on papers (Given Family), so you never get a figurine of yourself.",
+      "default": []
+    },
+    {
+      "key": "never",
+      "type": "multi",
+      "label": "Never make a figurine of",
+      "description": "Authors to leave out, one per row (Given Family).",
+      "default": []
+    },
+    {
+      "key": "web_search",
+      "type": "choice",
+      "label": "Photo search on the web",
+      "description": "Where to look for photos when Wikimedia Commons has none.",
+      "options": [["serpapi", "Google Images (SerpApi)"], ["none", "Wikimedia Commons only"]],
+      "default": "serpapi"
+    }
+  ]
+}

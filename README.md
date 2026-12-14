@@ -458,7 +458,7 @@ For how the code fits together and where new code goes, see
 ├── browser_extension/     Chrome extension (Manifest V3) – load unpacked
 ├── tools/                 build scripts for the vendored libraries and the macOS icon
 ├── tests/                 pytest suite, js/ unit tests, e2e/ browser checklists
-├── plugins/               plugins that come with Synapse, off until turned on (Citation Counts, arXiv Today)
+├── plugins/               plugins that come with Synapse, off until turned on (Citation Counts, arXiv Today, Author Figurines)
 ├── docs/                  technical documentation
 ├── Dockerfile, compose*.yaml, .env.example   Synapse, its tunnel and LocalAI in Docker (docs/docker.md)
 └── data/                  your library (git-ignored)
