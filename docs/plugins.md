@@ -167,8 +167,8 @@ installed plugins under **Plugins**.
   preserves library records; lookups still work when another matching provider is enabled.
   Existing enabled/disabled choices survive the conversion. See [references](references.md).
 - **Autocompletion** (`plugins/autocompletion`, off by default or as previously configured): local
-  Ollama suggestions through `plugin.http` with `network: ["loopback"]` (and the server's local
-  service `ollama`, API 1.12) and the public editor suggestion API. It stops in safe mode; settings survive. Legacy `notes_ai_*` settings are
+  LocalAI or Ollama suggestions through `plugin.http` with `network: ["loopback"]` (and the server's local
+  service `localai` or `ollama`, API 1.12) and the public editor suggestion API. It stops in safe mode; settings survive. Legacy `notes_ai_*` settings are
   carried over once by the host for the bundled plugin only. See [autocompletion](autocompletion.md).
 - **Publisher PDFs** (`plugins/publisher-pdfs`): Find Available PDF tries the publisher's own PDF
   first, by the PDF links publishers deposit with Crossref and the DOI's article page (its PDF

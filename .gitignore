@@ -1,6 +1,9 @@
 # Your library: never committed
 data/
 
+# LocalAI's models, backends and caches (compose.yaml, LOCALAI_DIR)
+/localai/
+
 # Local environments and caches
 .venv/
 .venv-runtime/

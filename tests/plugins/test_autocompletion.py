@@ -1,6 +1,7 @@
 """Autocompletion in notes, a contributed plugin (plugins/autocompletion): its settings and how they carry
 over from Synapse's own, the status checks that guard against a missing Ollama or model, the
-request sent to Ollama, and cleaning the model's answer."""
+request sent to Ollama, and cleaning the model's answer. The same through LocalAI's API:
+test_autocompletion_localai.py."""
 
 import json
 import threading
@@ -28,11 +29,11 @@ def mod():
 
 @pytest.fixture
 def on(client, svc, bundled):
-    """Turn the plugin on; returns a function setting its options."""
+    """Turn the plugin on; returns a function setting its options (Ollama unless told otherwise)."""
     assert client.post(f"/api/plugin-host/{PID}/enable").get_json()["plugin"]["running"]
 
     def turn_on(url, **more):
-        r = client.put(f"/api/plugin-host/{PID}/settings", json={"url": url, **more})
+        r = client.put(f"/api/plugin-host/{PID}/settings", json={"url": url, "server": "ollama", **more})
         assert r.status_code == 200, r.get_json()
 
     return turn_on
@@ -46,7 +47,7 @@ def completer(svc):
     """A completer on the running plugin's settings (as its routes use)."""
     act = svc.plugins._active[PID]
     return act.module.Completer(
-        lambda: svc.plugins.values(PID), client=lambda url: act.module.ollama.Ollama(url, act.plugin.http)
+        lambda: svc.plugins.values(PID), client=lambda api, url: act.module.ollama.Ollama(url, act.plugin.http)
     )
 
 
@@ -56,7 +57,7 @@ def completer(svc):
 def test_off_by_default(client, bundled):
     p = next(p for p in client.get("/api/plugin-host").get_json()["plugins"] if p["id"] == PID)
     assert not p["core"] and not p["enabled"] and p["status"] == "off"
-    assert p["values"] == {"model": "qwen2.5-coder:1.5b", "length": "line", "url": "http://127.0.0.1:11434"}
+    assert p["values"] == {"model": "qwen2.5-coder-1.5b", "length": "line", "server": "localai", "url": ""}
     assert client.get(f"{BASE}/status").status_code == 404  # off: no routes
     assert "notes_ai_complete" not in client.get("/api/settings").get_json()["settings"]
 
@@ -104,7 +105,7 @@ def test_settings_are_checked(client, on):
 @pytest.mark.parametrize(
     "given,stored",
     [
-        ("", "http://127.0.0.1:11434"),
+        ("", "http://127.0.0.1:8080"),
         ("localhost:11434", "http://localhost:11434"),
         ("http://127.0.0.1:8080/", "http://127.0.0.1:8080"),
         ("https://[::1]:11434", "https://[::1]:11434"),

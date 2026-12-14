@@ -103,7 +103,7 @@ Password Manager); no more pairing.
 ## Setting it up on Linux with Cloudflare Tunnel
 
 You need a domain whose DNS is on Cloudflare (the free plan is enough). The steps below run
-Synapse and `cloudflared` as services of the computer; [Docker](docker.md) runs both, and Ollama,
+Synapse and `cloudflared` as services of the computer; [Docker](docker.md) runs both, and LocalAI,
 in containers instead.
 
 1. **Synapse.** Clone the repository on the server, then as in the README:

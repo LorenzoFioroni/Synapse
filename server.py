@@ -110,7 +110,7 @@ def main() -> None:
         default=[],
         metavar="NAME=URL",
         help="a service running next to Synapse that plugins with the loopback permission may use as if it "
-        "were on this computer, e.g. ollama=http://ollama:11434 for Autocompletion when Ollama runs in "
+        "were on this computer, e.g. localai=http://localai:8080 for Autocompletion when LocalAI runs in "
         "its own container (also SYNAPSE_LOCAL_SERVICES)",
     )
     ap.add_argument(

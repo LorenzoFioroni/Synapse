@@ -1,5 +1,5 @@
 """Browser checklist for autocompletion in notes (ghost text from a local model): the safeguards
-when Ollama or the model is missing, Settings → Autocompletion, and the ghost text itself
+when the model server (LocalAI by default, Ollama here) or the model is missing, Settings → Autocompletion, and the ghost text itself
 (Tab, Esc, typing through it, word by word, Alt+\\, clicking it, undo, where it never appears).
 
     python tests/e2e/assist_checklist.py
@@ -261,7 +261,22 @@ async def main():
             check(
                 "Public Settings action opens its contributed plugin section", await page.is_visible("[data-ai-model]")
             )
-            ok = await wait_for(page, "document.querySelector('[data-ai-state]').textContent.includes('not running')")
+            ok = await wait_for(
+                page, "document.querySelector('[data-ai-state]').textContent.includes('LocalAI is not running')"
+            )
+            hosts = await page.evaluate(
+                "[...document.querySelectorAll('.ai-steps a')].map((a) => new URL(a.href).hostname)"
+            )
+            active = await page.evaluate("document.querySelector('[data-ai-server] .active')?.dataset.v")
+            check(
+                "Settings: LocalAI (the default server) not running, with what to do",
+                ok and active == "localai" and any(h == "localai.io" for h in hosts),
+                f"({active}, {hosts})",
+            )
+            await page.click('[data-ai-server] button[data-v="ollama"]')
+            ok = await wait_for(
+                page, "document.querySelector('[data-ai-state]').textContent.includes('Ollama is not running')"
+            )
             steps = await page.evaluate("document.querySelector('.ai-steps')?.textContent || ''")
             hosts = await page.evaluate(
                 "[...document.querySelectorAll('.ai-steps a')].map((a) => new URL(a.href).hostname)"

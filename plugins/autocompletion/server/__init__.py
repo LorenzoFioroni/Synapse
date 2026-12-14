@@ -1,10 +1,11 @@
-"""Autocompletion in notes, from a model served by Ollama on this computer, or where the server was told
-Ollama runs (``--local-service ollama=URL``; a contributed plugin).
+"""Autocompletion in notes, from a model served on this computer by LocalAI (or another server with
+the OpenAI-style completions API) or by Ollama, or where the server was told it runs
+(``--local-service localai=URL`` or ``ollama=URL``; a contributed plugin).
 
-`ollama.py` is the HTTP client (and checks that Ollama's address is on this computer),
-`prompt.py` turns the text around the cursor into a request and cleans what comes back, and
-`completer.py` checks that Ollama and the model are there before anything is asked of them, and
-keeps requests from piling up. The frontend (plugins/autocompletion/frontend/) shows the
+`client.py` holds what both clients share (and checks that the address is on this computer),
+`openai.py` and `ollama.py` are the two HTTP clients, `prompt.py` turns the text around the cursor
+into a request and cleans what comes back, and `completer.py` checks that the server and the model
+are there before anything is asked of them, and keeps requests from piling up. The frontend (plugins/autocompletion/frontend/) shows the
 suggestions in the notes editor and its section in Settings.
 """
 
@@ -12,19 +13,30 @@ from __future__ import annotations
 
 from backend.plugins import Plugin
 
+from .client import Unavailable
 from .completer import Completer
-from .ollama import Ollama, Unavailable
+from .ollama import Ollama
+from .openai import OpenAICompatible
 
 __all__ = ["Completer", "Unavailable", "activate"]
 
 MAX_TEXT = 200_000  # characters of either side sent per request (only the end near the cursor is used)
 
 
+def server_of(plugin: Plugin) -> tuple[str, str] | None:
+    """The model server whoever started Synapse named (LocalAI first), as (kind, address)."""
+    for api in ("localai", "ollama"):
+        url = plugin.http.local_service(api)
+        if url:
+            return api, url
+    return None
+
+
 def activate(plugin: Plugin) -> None:
     completer = Completer(
         lambda: plugin.settings.all(),
-        client=lambda url: Ollama(url, plugin.http),
-        server_url=plugin.http.local_service("ollama"),
+        client=lambda api, url: Ollama(url, plugin.http) if api == "ollama" else OpenAICompatible(url, plugin.http),
+        server=server_of(plugin),
     )
 
     @plugin.settings.on_change
@@ -33,8 +45,8 @@ def activate(plugin: Plugin) -> None:
 
     @plugin.route("/status")
     def status():
-        """Whether suggestions can be made (Ollama running, model installed) and why not.
-        ``fresh=1`` asks Ollama again; ``warm=1`` also loads the model into memory."""
+        """Whether suggestions can be made (the server running, the model there) and why not.
+        ``fresh=1`` asks the server again; ``warm=1`` also loads the model into memory."""
         from flask import request
 
         return completer.status(fresh=request.args.get("fresh") == "1", warm=request.args.get("warm") == "1")

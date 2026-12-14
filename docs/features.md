@@ -253,10 +253,12 @@ see the [README](../README.md); for code ownership, see the [architecture map](a
   Tasks. Tasks are kept in the library database, so backups include them; deleted tasks can be
   restored. See [`docs/tasks.md`](tasks.md).
 - **Autocompletion** in notes (a contributed plugin, off by default: turn it on in Settings → Plugins): after a short pause a
-  model running on this computer in [Ollama](https://ollama.com) suggests how the text goes on, in
-  grey after the cursor. Tab accepts, Esc dismisses, Cmd/Ctrl+→ takes one word, Alt/⌥+\ asks for
-  one now, clicking it accepts it. Only local models are supported: install Ollama and a model
-  (`ollama pull qwen2.5-coder:1.5b`); Settings says what is missing. Without them nothing is sent
+  model running on this computer in [LocalAI](https://localai.io) or [Ollama](https://ollama.com)
+  suggests how the text goes on, in grey after the cursor. Tab accepts, Esc dismisses, Cmd/Ctrl+→
+  takes one word, Alt/⌥+\ asks for one now, clicking it accepts it. Only local models are
+  supported: LocalAI with a model (in Docker, the `localai` profile; see
+  [Docker](docker.md#localai-for-autocompletion)), or Ollama (`ollama pull qwen2.5-coder:1.5b`);
+  Settings says what is missing. Without them nothing is sent
   and the notes say so once. Suggestions also work before closing marks followed by punctuation
   (such as `$.`); they stop before existing closers while retaining nested brackets and escaped
   dollars. Long notes retain the title, current section and relevant earlier definitions alongside
@@ -335,7 +337,7 @@ Tasks starts on and retains its records, history and note-link integrity in core
 **Reference Sources** (citation lists) are contributed plugins built only on the public plugin
 API, as yours would be; they come with Synapse and start on, but safe mode stops them like any other
 contributed plugin. **Autocompletion** is also contributed: it starts off (or as previously
-configured), uses only Ollama on this computer through an explicit loopback permission, and stops
+configured), uses only LocalAI or Ollama on this computer through an explicit loopback permission, and stops
 in safe mode. Plugin API 1.3 exposes plain-text editor suggestions to plugins; 1.4 adds offline scholarly
 helpers for identifiers, author names and title matching, shared with the library and importers.
 API 1.5 lets reference plugins declare named catalogues and share the existing reference-record

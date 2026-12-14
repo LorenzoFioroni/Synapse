@@ -1,23 +1,26 @@
 // Where the editor's ghost text (views/notes/ghost.ts) gets its suggestions: the plugin's server
-// part, which asks a model in Ollama on this computer. Most computers have no Ollama, or not the
-// model, so suggestions are only asked for once the status says both are there. Until then
+// part, which asks a model in LocalAI (or Ollama) on this computer. Most computers have neither, or
+// not the model, so suggestions are only asked for once the status says both are there. Until then
 // nothing is sent; one notice per page says what is missing, and the status is checked again from
-// time to time (so starting Ollama later is noticed).
+// time to time (so starting the server later is noticed). A busy server (its GPU making an image)
+// gets no notice: the suggestion is simply skipped.
 import type { PluginContext } from '../../../frontend/src/plugins/api.js';
 import type { SuggestionSource } from '../../../frontend/src/plugins/api.js';
 
 /** Why suggestions can or cannot be made (the plugin's /status). */
-export type AssistReason = '' | 'off' | 'unreachable' | 'no_model' | 'unsupported' | 'bad_url' | 'timeout' | 'error' | 'superseded';
+export type AssistReason = '' | 'off' | 'unreachable' | 'no_model' | 'unsupported' | 'bad_url' | 'timeout' | 'error' | 'busy' | 'superseded';
 export interface AssistStatus {
   enabled: boolean;
   ok: boolean;
   reason: AssistReason;
   message: string;
+  server: 'localai' | 'ollama';
+  server_name: string;   // LocalAI or Ollama
   url: string;
-  url_from_server?: boolean;   // set where Synapse runs (--local-service ollama=…), not in Settings
+  url_from_server?: boolean;   // set where Synapse runs (--local-service localai=…), not in Settings
   model: string;
-  models: string[];      // installed in Ollama
-  version: string;       // Ollama's
+  models: string[];      // the server's models
+  version: string;       // the server's
   fim: boolean;          // the model fills in the middle (sees the text after the cursor)
   thinking: boolean;
 }
@@ -95,7 +98,7 @@ export function makeSource(p: PluginContext): Source {
         // Pass cancellation through the public client when typing overtakes this suggestion.
         const r = await p.backend.post<AssistCompletion>('/complete', { prefix, suffix, context }, { signal });
         if (r.reason && LASTING.has(r.reason) && status) {
-          // Ollama stopped or the model went away: stop asking until the next status check
+          // The server stopped or the model went away: stop asking until the next status check
           status = { ...status, ok: false, reason: r.reason, message: r.message || status.message };
           checkedAt = Date.now();
           notice(r.message || 'the model did not answer.');

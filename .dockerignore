@@ -1,5 +1,6 @@
 # What the image never contains: the library, secrets, and what is rebuilt inside it (Dockerfile).
 data/
+/localai/
 .env
 .env.*
 !.env.example

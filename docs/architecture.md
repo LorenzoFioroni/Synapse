@@ -94,7 +94,7 @@ Core retains the library, notes, task records and validation contracts when a pl
 | Export Formats | Library export writers | Shared codecs and export preparation in `formats/` |
 | Citation Counts | Batched provider lookup, refresh policy and field declarations | Per-item field storage/indexing and public HTTP transport |
 | arXiv Today | Feed days, relevance scoring, news lists and notifications | Library access, outside-paper lists and shared HTTP spacing |
-| Autocompletion | Ollama requests, suggestion lifecycle and Settings UI | Permission-checked loopback HTTP; editor suggestion hooks/context |
+| Autocompletion | LocalAI/Ollama requests, suggestion lifecycle and Settings UI | Permission-checked loopback HTTP; editor suggestion hooks/context |
 | Metadata Check | Comparison/rejection rules, review scheduling and progress | Permission-checked edits, review dialogs and job notifications |
 | Extended Markdown | Figure/gallery, task-block and spoiler rendering/export extensions | Markdown/attachment integrity while disabled; shared renderer SDK and preview hooks |
 | Graph | Graph model, server data builder, local/full views and navigation | Public notes/citation reads; visualization, sidebar and history bridges |
@@ -293,12 +293,12 @@ conflict instead of overwriting (see [notes](notes.md)). The change feed is desc
 | [Sync and devices](sync-and-devices.md) | The change feed, the viewer and app tabs, the guard, LAN pairing and the security model. |
 | [Remote access](remote-access.md) | Running Synapse behind an HTTPS tunnel (`--public-url`, Cloudflare Tunnel), `--pairing-link`, confirming administrative actions with a passkey. |
 | [Updates](updates.md) | Settings → Updates: newer commits on the GitHub branch Synapse comes from, and installing them with the deployment's updater container. |
-| [Docker](docker.md) | The image and `compose.yaml`: Synapse, its tunnel and Ollama in containers; `--container`, local services (`--local-service`) for Ollama in its own container, networks, two libraries on one server. |
+| [Docker](docker.md) | The image and `compose.yaml`: Synapse, its tunnel and LocalAI in containers; `--container`, local services (`--local-service`) for LocalAI in its own container, networks, two libraries on one server. |
 | [The app window](desktop.md) | `--window`, the server that stops with its window, the desktop shortcut, and the app's own tabs for PDFs. |
 | [MCP](mcp.md) | The MCP server, its tools and the rules it enforces. |
 | [Plugins](plugins.md) | Using and writing plugins: the manifest, the `plugin` object, events, storage, and how the host runs them. |
 | [Plugin authoring](plugin-authoring.md) | A runnable minimal plugin, interface choices, settings, storage, lifecycle cleanup and verification. |
-| [Autocompletion](autocompletion.md) | Ghost-text suggestions in notes from a local model (Ollama), and the checks that guard against a missing Ollama or model. |
+| [Autocompletion](autocompletion.md) | Ghost-text suggestions in notes from a local model (LocalAI or Ollama), and the checks that guard against a missing server or model. |
 | [Companion](companion.md) | The program on your own computer that runs your AI tool for "Ask AI" and keeps the browser extension folder current. |
 | [Browser extension](browser-extension.md) | The extension and the connector API it uses. |
 | [Notifications](notifications.md) | The bell, unread history, progress, plugin delivery and OS opt-in. |
