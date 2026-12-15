@@ -17,18 +17,21 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from typing import Any
 
 from backend.plugins import scholarly
 
 from .ranking import name_key
 
 QUEST_ORDER = ("cite", "read", "trail", "map")
-QUEST_TEXT = {
-    "cite": "Cite one of their papers in a note",
-    "read": "Highlight or comment on one of their PDFs",
-    "trail": "Add another paper of theirs to the library",
-    "map": "Fetch the references of {goal} of their papers",
+QUEST_TEXT = {  # for a goal of 1, then for more
+    "cite": ("Cite one of their papers in a note", "Cite their papers {goal} times in your notes"),
+    "read": ("Highlight or comment on one of their PDFs", "Highlight or comment on {goal} of their PDFs"),
+    "trail": ("Add another paper of theirs to the library", "Add {goal} more papers of theirs to the library"),
+    "map": ("Fetch the references of one of their papers", "Fetch the references of {goal} of their papers"),
 }
+# The rarer the figurine, the bigger its quest.
+QUEST_SIZE = {"common": 1, "rare": 2, "epic": 3, "legendary": 5}
 FRAMES = ("gold", "holo")
 
 
@@ -62,27 +65,50 @@ def _has_pdf(paper: dict) -> bool:
 
 
 # ----------------------------------------------------------------------------- quests
-def new_quest(author_key: str, nth: int, snap: Snapshot) -> dict:
-    """The quest of the ``nth`` author picked: the next kind in QUEST_ORDER that fits them."""
+def _goal(kind: str, rarity: str | None, papers: list[dict], snap: Snapshot, baseline) -> int:
+    """The quest's size for this rarity, never more than the author's papers allow."""
+    size = QUEST_SIZE.get(rarity or "", 1)
+    if kind == "read":
+        return max(1, min(size, sum(1 for p in papers if _has_pdf(p))))
+    if kind == "map":
+        return max(1, min(size, len({p["id"] for p in papers} - set(baseline))))
+    return size
+
+
+def new_quest(author_key: str, nth: int, snap: Snapshot, rarity: str | None = None) -> dict:
+    """The quest of the ``nth`` author picked: the next kind in QUEST_ORDER that fits them, as big
+    as their rarity says (QUEST_SIZE)."""
     papers = snap.papers_of(author_key)
     ids = {p["id"] for p in papers}
     unfetched = ids - snap.fetched
+    quest: dict[str, Any] = {"kind": "trail", "baseline": len(papers)}
     for i in range(len(QUEST_ORDER)):
         kind = QUEST_ORDER[(nth + i) % len(QUEST_ORDER)]
         if kind == "cite" and _keys(papers):
             keys = _keys(papers)
-            return {"kind": kind, "goal": 1, "baseline": sorted(f"{n}|{k}" for n, k in snap.cites if k in keys)}
+            quest = {"kind": kind, "baseline": sorted(f"{n}|{k}" for n, k in snap.cites if k in keys)}
+            break
         if kind == "read" and any(_has_pdf(p) for p in papers):
-            return {"kind": kind, "goal": 1, "baseline": {i: snap.annotations.get(i, {}).get("count", 0) for i in ids}}
+            quest = {"kind": kind, "baseline": {i: snap.annotations.get(i, {}).get("count", 0) for i in ids}}
+            break
         if kind == "map" and unfetched:
-            return {"kind": kind, "goal": min(3, len(unfetched)), "baseline": sorted(ids & snap.fetched)}
+            quest = {"kind": kind, "baseline": sorted(ids & snap.fetched)}
+            break
         if kind == "trail":
-            return {"kind": kind, "goal": 1, "baseline": len(papers)}
-    return {"kind": "trail", "goal": 1, "baseline": len(papers)}
+            break
+    return {**quest, "goal": _goal(quest["kind"], rarity, papers, snap, quest["baseline"]), "sized": True}
+
+
+def resize_quest(author_key: str, quest: dict, rarity: str | None, snap: Snapshot) -> dict:
+    """A quest given before quests grew with rarity, made as big as its rarity says."""
+    goal = _goal(quest["kind"], rarity, snap.papers_of(author_key), snap, quest["baseline"])
+    return {**quest, "goal": max(goal, quest.get("goal", 1)), "sized": True}
 
 
 def quest_text(quest: dict) -> str:
-    return QUEST_TEXT[quest["kind"]].format(goal=quest.get("goal", 1))
+    one, many = QUEST_TEXT[quest["kind"]]
+    goal = quest.get("goal", 1)
+    return one if goal == 1 else many.format(goal=goal)
 
 
 def quest_progress(author_key: str, quest: dict, snap: Snapshot) -> int:

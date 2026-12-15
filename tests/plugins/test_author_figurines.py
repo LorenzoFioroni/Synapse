@@ -342,7 +342,9 @@ def test_a_quest_unlocks_the_figurine(client, svc, web):
     start(client, svc, per_run=1)
     library(client)
     (doe,) = run(client)["authors"]
-    assert doe["quest"] == {"text": "Cite one of their papers in a note", "goal": 1, "progress": 0}
+    # legendary: the biggest quest
+    assert doe["rarity"] == "legendary"
+    assert doe["quest"] == {"text": "Cite their papers 5 times in your notes", "goal": 5, "progress": 0}
     url = f"/api/plugins/{PID}/authors/doe%7Cj"
     client.post(f"{url}/choose", json={"image": base64.b64encode(JPEG).decode()})
     client.post(f"/api/plugins/{PID}/make-now")
@@ -350,14 +352,19 @@ def test_a_quest_unlocks_the_figurine(client, svc, web):
     assert not client.get(f"/api/plugins/{PID}/status").get_json()["authors"][0]["unlocked_at"]
     assert client.post(f"{url}/frame").status_code == 400  # locked, and no upgrade yet
     key = next(i for i in client.get("/api/items").get_json()["items"] if i["title"] == "Ising paper 2")["citation_key"]
-    note = client.post("/api/notes/note", json={"title": "Reading"}).get_json()
+    for title in ("Reading", "Notes 2", "Notes 3", "Notes 4"):
+        note = client.post("/api/notes/note", json={"title": title}).get_json()
+        client.put("/api/notes/note", json={"path": note["path"], "text": f"See [@{key}].", "hash": note["hash"]})
+    st = wait_for(client, lambda s: s["authors"][0]["quest"]["progress"] == 4)
+    assert not st["authors"][0]["unlocked_at"]
+    note = client.post("/api/notes/note", json={"title": "Notes 5"}).get_json()
     client.put("/api/notes/note", json={"path": note["path"], "text": f"See [@{key}].", "hash": note["hash"]})
     st = wait_for(client, lambda s: s["authors"][0]["unlocked_at"])
-    assert st["authors"][0]["quest"]["progress"] == 1
+    assert st["authors"][0]["quest"]["progress"] == 5
     card = client.get(f"{url}/card").get_json()
     assert "Ising paper 2" in [p["title"] for p in card["papers"]]
-    assert card["notes"] == [{"path": note["path"], "title": "Reading"}] and card["note_count"] == 1
-    assert next(p for p in card["papers"] if p["title"] == "Ising paper 2")["notes"] == 1
+    assert "Reading" in [n["title"] for n in card["notes"]] and card["note_count"] == 5
+    assert next(p for p in card["papers"] if p["title"] == "Ising paper 2")["notes"] == 5
     ms = {m["id"]: m for m in client.get(f"/api/plugins/{PID}/achievements").get_json()["milestones"]}
     assert ms["librarian_1"]["value"] == 4 and not ms["librarian_1"]["earned_at"]
     assert ms["steady_hand"]["value"] == 1  # the note was saved today
@@ -441,3 +448,30 @@ def test_milestone_values():
     assert v["well_cited"] == 22 and v["weaver"] == 23 and v["librarian_1"] == 30
     assert v["steady_hand"] == 5 and v["marathon"] == 2
     assert v["first_shelf"] == 2 and v["full_house"] == 1
+
+
+def test_rarity_draws_and_quest_sizes():
+    import random
+
+    every = set(ranking.ODDS)
+    assert ranking.next_rarity({}, every) == "legendary"  # the first: the most influential
+    assert ranking.next_rarity({}, {"rare", "common"}) == "rare"
+    assert ranking.next_rarity({"legendary": 1}, set()) is None
+    rng = random.Random(7)
+    drawn = [ranking.next_rarity({"legendary": 1}, every, rng) for _ in range(4000)]
+    shares = {r: drawn.count(r) / len(drawn) for r in every}
+    assert all(abs(shares[r] - ranking.ODDS[r]) < 0.03 for r in every), shares
+    assert ranking.next_rarity({"legendary": 1}, {"epic"}, rng) == "epic"
+    # the rarer, the bigger the quest, as far as the author's papers allow
+    papers = [
+        {"id": "a", "authors": "Doe, Jane", "citation_key": "doe1", "attachments": [{"type": "pdf"}]},
+        {"id": "b", "authors": "Doe, Jane", "citation_key": "doe2"},
+    ]
+    s = snap(items=papers)
+    goals = {r: achievements.new_quest("doe|j", 0, s, r)["goal"] for r in ranking.ODDS}
+    assert goals == {"common": 1, "rare": 2, "epic": 3, "legendary": 5}  # cite: any number of times
+    read = achievements.new_quest("doe|j", 1, s, "legendary")
+    assert read["kind"] == "read" and read["goal"] == 1  # one PDF only
+    assert achievements.quest_text(read) == "Highlight or comment on one of their PDFs"
+    old = {"kind": "cite", "goal": 1, "baseline": []}
+    assert achievements.resize_quest("doe|j", old, "epic", s)["goal"] == 3

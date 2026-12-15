@@ -10,6 +10,7 @@ with w_pos 1 for the first or last author, 0.5 for a middle one and 0.1 on paper
 from __future__ import annotations
 
 import math
+import random
 import unicodedata
 
 from backend.plugins import scholarly
@@ -20,6 +21,8 @@ LARGE_TEAM = 20
 MIN_PAPERS = 2
 PERSONAL_SHARE = 0.75  # the rest is the author's citations worldwide (log scale)
 RARITIES = [(0.05, "legendary"), (0.20, "epic"), (0.50, "rare"), (2.0, "common")]
+# How often each rarity comes: the same shares as the bands, so the legendary ones stay rare.
+ODDS = {"legendary": 0.05, "epic": 0.15, "rare": 0.30, "common": 0.50}
 
 
 def fold(text: str) -> str:
@@ -93,7 +96,7 @@ def candidates(
 
 def final_scores(people: list[dict]) -> list[dict]:
     """Mix the personal score with the worldwide citations (``citations``, None when unknown),
-    each scaled to 0–1 over these people, then sort and rank them."""
+    each scaled to 0–1 over these people (``score``); best first."""
     top_personal = max((p["personal"] for p in people), default=0) or 1
     top_global = max((math.log1p(p.get("citations") or 0) for p in people), default=0) or 1
     for p in people:
@@ -102,13 +105,22 @@ def final_scores(people: list[dict]) -> list[dict]:
             + (1 - PERSONAL_SHARE) * math.log1p(p.get("citations") or 0) / top_global,
             4,
         )
-    people.sort(key=lambda p: (-p["score"], p["name"]))
-    for i, p in enumerate(people):
-        p["rank"] = i + 1
-    return people
+    return sorted(people, key=lambda p: (-p["score"], p["name"]))
 
 
 def rarity(rank: int, total: int) -> str:
     """By rank among the library's candidates: the top 5 % legendary, then 15 % epic, 30 % rare."""
     share = (rank - 1) / max(total, 1)  # the first is always legendary
     return next(name for limit, name in RARITIES if share < limit)
+
+
+def next_rarity(collected: dict[str, int], available: set[str], rng: random.Random | None = None) -> str | None:
+    """The rarity of the next author, among those with authors left (``available``): drawn by
+    ODDS, except for the very first author of a collection, who is the rarest (the library's most
+    influential author)."""
+    left = [r for r in ODDS if r in available]
+    if not left:
+        return None
+    if not sum(collected.values()):
+        return left[0]
+    return (rng or random).choices(left, weights=[ODDS[r] for r in left])[0]

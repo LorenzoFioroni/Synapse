@@ -3,11 +3,14 @@ each with candidate portrait photos for the user to pick from; the night after t
 figurine's portrait is made from it (portrait.py).
 
 A run, at most once every ``every_days``:
-1. rank the library's authors (ranking.py), leaving out the user's own names, the "never" list
-   and everyone already picked;
-2. for the 30 best, ask OpenAlex who they are (identity.py) and mix in their citations;
-3. down the final ranking, look for photos (photos.py) until ``per_run`` authors have some;
-   those without any are recorded as "no photo" (the user can add one) and the run moves on.
+1. rank the library's authors (ranking.py), leaving out the user's own names and the "never"
+   list; their place sets their rarity (top 5 % legendary, then 15 % epic, 30 % rare, the rest
+   common), counting the authors picked before;
+2. choose the rarity of the next author so that each comes in turn in those shares
+   (``ranking.next_rarity``), and ask OpenAlex who the 30 best not picked yet of that rarity are,
+   mixing in their citations;
+3. down that list, look for photos (photos.py) until one has some, and again until ``per_run``
+   authors do; those without any are recorded as "no photo" (the user can add one).
 
 An author's status: review (photos to pick from) → confirmed (picked; waits for the night) → made.
 no_photo: nothing found, or none was right (the user can add a photo); rejected: skipped or the
@@ -29,7 +32,7 @@ from backend.plugins import HttpError, Plugin, PluginError
 from . import achievements, identity, photos, portrait, ranking
 from .store import SCHEMA
 
-TOP = 30  # candidates asked of OpenAlex in one run
+TOP = 30  # candidates of one rarity asked of OpenAlex
 TRIES_PER_PICK = 3  # authors looked at for each one wanted, at most
 
 
@@ -67,9 +70,9 @@ def activate(plugin: Plugin) -> None:
                 )
 
     def leave_out() -> set[str]:
+        """The user's own names and the "never" list: not candidates at all."""
         names = list(plugin.settings.get("own_names") or []) + list(plugin.settings.get("never") or [])
         keys = {ranking.key_of_display(n) for n in names if isinstance(n, str)}
-        keys |= {r["key"] for r in db.query("SELECT key FROM authors")}
         return {k for k in keys if k}
 
     def snapshot() -> tuple[achievements.Snapshot, dict]:
@@ -106,35 +109,54 @@ def activate(plugin: Plugin) -> None:
         note_cites: dict[str, int] = {}
         for _, k in snap.cites:
             note_cites[k] = note_cites.get(k, 0) + 1
-        people = ranking.candidates(items, cited, note_cites, leave_out())
-        total = len(people) + len(db.query("SELECT key FROM authors"))
-        top = people[:TOP]
-        works = identity.works_by_doi(plugin.http, [p["doi"] for c in top for p in c["papers"][:5] if p["doi"]])
-        institutions: dict[str, str | None] = {}
-        for person in top:
-            person.update(identity.resolve(plugin.http, person, works, institutions))
-        ranked = ranking.final_scores(top)
+        # Everyone, the authors already picked included, sets the rarity bands: an author's rarity
+        # is their place in the whole library, whatever was picked before.
+        everyone = ranking.candidates(items, cited, note_cites, leave_out())
+        total = len(everyone)
+        for i, person in enumerate(everyone):
+            person["rank"] = i + 1
+            person["rarity"] = ranking.rarity(i + 1, total)
+        taken = {r["key"]: r["rarity"] for r in db.query("SELECT key, rarity FROM authors")}
+        collected: dict[str, int] = {}
+        for r in taken.values():
+            collected[r] = collected.get(r, 0) + 1
         want = extra or int(plugin.settings.get("per_run") or 2)
         key = serpapi_key()
         picked: list[str] = []
         notes: list[str] = []
-        for person in ranked[: want * TRIES_PER_PICK]:
-            if len(picked) >= want:
+        institutions: dict[str, str | None] = {}
+        tries = 0
+        while len(picked) < want and tries < want * TRIES_PER_PICK:
+            available = [p for p in everyone if p["key"] not in taken]
+            band = ranking.next_rarity(collected, {p["rarity"] for p in available})
+            if not band:
                 break
-            if person.get("ambiguous"):
-                notes.append(f"{person['name']}: their papers point at two different people")
-                continue
-            try:
-                found = photos.find(plugin.http, person, person, photo_dir, key)
-            except PluginError as e:  # the search key was refused: say so, keep the Wikimedia part
-                notes.append(str(e))
-                key = None
-                found = photos.find(plugin.http, person, person, photo_dir, None)
-            nth = len(db.query("SELECT key FROM authors"))
-            quest = achievements.new_quest(person["key"], nth, snap)
-            save_author(person, found, rank=person["rank"], total=total, quest=quest)
-            if found:
-                picked.append(person["key"])
+            # the most influential of that rarity, with their citations worldwide mixed in
+            pool = [p for p in available if p["rarity"] == band][:TOP]
+            works = identity.works_by_doi(plugin.http, [p["doi"] for c in pool for p in c["papers"][:5] if p["doi"]])
+            for person in pool:
+                person.update(identity.resolve(plugin.http, person, works, institutions))
+            for person in ranking.final_scores(pool)[:TRIES_PER_PICK]:
+                if tries >= want * TRIES_PER_PICK:
+                    break
+                tries += 1
+                taken[person["key"]] = band
+                if person.get("ambiguous"):
+                    notes.append(f"{person['name']}: their papers point at two different people")
+                    continue
+                try:
+                    found = photos.find(plugin.http, person, person, photo_dir, key)
+                except PluginError as e:  # the search key was refused: say so, keep the Wikimedia part
+                    notes.append(str(e))
+                    key = None
+                    found = photos.find(plugin.http, person, person, photo_dir, None)
+                nth = len(db.query("SELECT key FROM authors"))
+                quest = achievements.new_quest(person["key"], nth, snap, band)
+                save_author(person, found, quest=quest)
+                collected[band] = collected.get(band, 0) + 1
+                if found:
+                    picked.append(person["key"])
+                    break
         with db.session() as c:
             c.execute(
                 "INSERT INTO runs (started_at, finished_at, picked, note) VALUES (?, ?, ?, ?)",
@@ -145,7 +167,7 @@ def activate(plugin: Plugin) -> None:
         plugin.log.info("Run done: %d authors with photos, %d without", len(picked), len(notes))
         return {"picked": picked, "notes": notes}
 
-    def save_author(person: dict, found: list[dict], *, rank: int, total: int, quest: dict) -> None:
+    def save_author(person: dict, found: list[dict], *, quest: dict) -> None:
         now = _now()
         with db.session() as c:
             c.execute(
@@ -164,8 +186,8 @@ def activate(plugin: Plugin) -> None:
                     person.get("citations"),
                     person.get("h_index"),
                     person.get("score", 0),
-                    rank,
-                    ranking.rarity(rank, total),
+                    person["rank"],
+                    person["rarity"],
                     json.dumps([p["id"] for p in person["papers"]]),
                     "review" if found else "no_photo",
                     now,
@@ -223,10 +245,13 @@ def activate(plugin: Plugin) -> None:
             for nth, a in enumerate(authors):
                 if not a["quest"]:
                     # picked before quests existed (an earlier version): give it one now
-                    quest = achievements.new_quest(a["key"], nth, snap)
+                    quest = achievements.new_quest(a["key"], nth, snap, a["rarity"])
                     c.execute("UPDATE authors SET quest = ? WHERE key = ?", (json.dumps(quest), a["key"]))
                 else:
                     quest = json.loads(a["quest"])
+                    if not quest.get("sized"):  # given before quests grew with rarity
+                        quest = achievements.resize_quest(a["key"], quest, a["rarity"], snap)
+                        c.execute("UPDATE authors SET quest = ? WHERE key = ?", (json.dumps(quest), a["key"]))
                 progress = achievements.quest_progress(a["key"], quest, snap)
                 unlock = progress >= quest.get("goal", 1) and a["status"] == "made"
                 c.execute(

@@ -196,14 +196,16 @@ installed plugins under **Plugins**.
 These are contributed plugins, off until turned on; safe mode stops them:
 
 - **Author Figurines** (`plugins/author-figurines`, API 1.17): every few days
-  (*Days between new authors*, default 7) the most influential authors of the library not picked
-  yet (*Authors each time*, default 2), each with up to four candidate portrait photos. Influence is
+  (*Days between new authors*, default 7) new authors of the library (*Authors each time*,
+  default 2), each with up to four candidate portrait photos. Influence is
   mostly personal: each library paper adds 1, plus 0.5 per library paper citing it and 1 per note
   citing it, weighted by the author's place (first or last 1, middle 0.5, teams over 20 authors
-  0.1); authors need two papers in the library. The 30 best are looked up in OpenAlex by their
-  papers' DOIs (disambiguated author, ORCID, institution, citations; the final score is 75 %
-  personal, 25 % log citations) and ranked; rarity follows the rank (top 5 % legendary, then
-  15 % epic, 30 % rare). Photos: Wikimedia Commons through Wikidata, only for a person found from
+  0.1); authors need two papers in the library. An author's place among all of them, those picked
+  before included, sets their rarity (top 5 % legendary, then 15 % epic, 30 % rare, the rest
+  common). The first author of a collection is the most influential; after that each new author's
+  rarity is drawn at random with those odds, and the author is the most influential not picked
+  yet of that rarity: the 30 best are looked up in OpenAlex by their papers' DOIs (disambiguated
+  author, ORCID, institution, citations; 75 % personal, 25 % log citations). Photos: Wikimedia Commons through Wikidata, only for a person found from
   their ORCID or a paper's DOI (never by name alone), only free licences, with credit kept; then
   Google Images through SerpApi with the user's key (kept in the plugin's data, never returned to
   the app), `"Given Family" Institution` with the face filter, results on the institution's site
@@ -219,10 +221,11 @@ These are contributed plugins, off until turned on; safe mode stops them:
   locked (a question mark when there is none, or the green is missing). **Make
   Again** uses another seed; **Wrong person: remove** deletes the images and never picks the author
   again. The app notifies when photos wait for review and when a figurine is made.
-  Figurines are earned: each author picked gets a **quest** on their own work, in turn *cite one of
-  their papers in a note*, *annotate one of their PDFs*, *add another paper of theirs* or *fetch the
-  references of up to 3 of their papers* (skipping one that does not fit), counting only what
-  happens after it starts; the figurine is unlocked when the quest is done and the portrait made.
+  Figurines are earned: each author picked gets a **quest** on their own work, in turn *cite their
+  papers in notes*, *annotate their PDFs*, *add more papers of theirs* or *fetch the references of
+  their papers* (skipping one that does not fit), as big as the rarity (1 for common, 2 rare,
+  3 epic, 5 legendary, at most what the author's papers allow), counting only what happens after
+  it starts; the figurine is unlocked when the quest is done and the portrait made.
   **Milestones** (more papers, notes citing many papers, notes on 5 days of a week and such weeks in
   a row, completed tasks, fetched references, annotated PDFs, figurines unlocked) give an extra
   author at once or a gold, then holographic frame for a figurine the user chooses. Notes count
