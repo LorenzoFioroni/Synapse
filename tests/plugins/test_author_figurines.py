@@ -317,8 +317,11 @@ def test_none_of_these_and_a_missing_model(client, svc, web):
     client.post(f"{url}/none")
     st = client.get(f"/api/plugins/{PID}/status").get_json()
     assert st["authors"][0]["status"] == "no_photo" and st["authors"][0]["photos"] == []
-    # a photo the user adds
+    # a photo the user adds: shown as theirs
     client.post(f"{url}/choose", json={"image": base64.b64encode(JPEG).decode()})
+    (mine,) = client.get(f"/api/plugins/{PID}/status").get_json()["authors"][0]["photos"]
+    assert mine["source"] == "upload" and mine["chosen"] == 1
+    assert client.get(f"/api/plugins/{PID}/photo/{mine['id']}").data == JPEG
     client.post(f"/api/plugins/{PID}/make-now")
     st = wait_for(client, lambda s: "no model named flux-kontext" in s["model_status"])
     assert st["authors"][0]["status"] == "confirmed" and not web.generated
@@ -358,6 +361,22 @@ def test_a_quest_unlocks_the_figurine(client, svc, web):
     ms = {m["id"]: m for m in client.get(f"/api/plugins/{PID}/achievements").get_json()["milestones"]}
     assert ms["librarian_1"]["value"] == 4 and not ms["librarian_1"]["earned_at"]
     assert ms["steady_hand"]["value"] == 1  # the note was saved today
+
+
+def test_authors_picked_before_quests_get_one(client, svc, web):
+    import sqlite3
+
+    start(client, svc, per_run=1)
+    library(client)
+    run(client)
+    db = svc.config.data_dir / "plugin-data" / PID / "figurines.sqlite"
+    with sqlite3.connect(db) as c:  # as an earlier version left it
+        c.execute("UPDATE authors SET quest = NULL")
+    assert client.get(f"/api/plugins/{PID}/status").get_json()["authors"][0]["quest"] is None
+    note = client.post("/api/notes/note", json={"title": "Any"}).get_json()
+    client.put("/api/notes/note", json={"path": note["path"], "text": "Words.", "hash": note["hash"]})
+    st = wait_for(client, lambda s: s["authors"][0]["quest"])
+    assert st["authors"][0]["quest"]["progress"] == 0
 
 
 def snap(**kw):

@@ -51,6 +51,21 @@ def activate(plugin: Plugin) -> None:
             return None
         return secrets.get("serpapi_key") or None
 
+    # A photo the user added before version 0.4 was kept only cropped (prepared/): list it as theirs.
+    for row in db.query(
+        "SELECT key FROM authors WHERE status IN ('confirmed', 'made')"
+        " AND key NOT IN (SELECT author FROM photos WHERE chosen = 1)"
+    ):
+        picked = prepared_dir / f"{photos.file_stem(row['key'])}.jpg"
+        if picked.is_file():
+            photo_dir.mkdir(parents=True, exist_ok=True)
+            name = f"{photos.file_stem(row['key'])}-upload.jpg"
+            (photo_dir / name).write_bytes(picked.read_bytes())
+            with db.session() as c:
+                c.execute(
+                    "INSERT INTO photos (author, source, file, chosen) VALUES (?, 'upload', ?, 1)", (row["key"], name)
+                )
+
     def leave_out() -> set[str]:
         names = list(plugin.settings.get("own_names") or []) + list(plugin.settings.get("never") or [])
         keys = {ranking.key_of_display(n) for n in names if isinstance(n, str)}
@@ -202,10 +217,13 @@ def activate(plugin: Plugin) -> None:
         now = _now()
         authors = db.query("SELECT * FROM authors WHERE status != 'rejected' AND unlocked_at IS NULL")
         with db.session() as c:
-            for a in authors:
+            for nth, a in enumerate(authors):
                 if not a["quest"]:
-                    continue
-                quest = json.loads(a["quest"])
+                    # picked before quests existed (an earlier version): give it one now
+                    quest = achievements.new_quest(a["key"], nth, snap)
+                    c.execute("UPDATE authors SET quest = ? WHERE key = ?", (json.dumps(quest), a["key"]))
+                else:
+                    quest = json.loads(a["quest"])
                 progress = achievements.quest_progress(a["key"], quest, snap)
                 unlock = progress >= quest.get("goal", 1) and a["status"] == "made"
                 c.execute(
@@ -417,6 +435,14 @@ def activate(plugin: Plugin) -> None:
             raise PluginError("The photo must be a JPEG of at most 8 MB.")
         photo_id = data.get("photo_id")
         with db.session() as c:
+            if photo_id is None:
+                # the user's own photo: kept as a candidate too, so Settings and the card show it
+                photo_dir.mkdir(parents=True, exist_ok=True)
+                name = f"{photos.file_stem(key)}-upload-{int(datetime.now().timestamp())}.jpg"
+                (photo_dir / name).write_bytes(image)
+                photo_id = c.execute(
+                    "INSERT INTO photos (author, source, file) VALUES (?, 'upload', ?)", (key, name)
+                ).lastrowid
             c.execute("UPDATE photos SET chosen = COALESCE(id = ?, 0) WHERE author = ?", (photo_id, key))
         prepared_dir.mkdir(parents=True, exist_ok=True)
         (prepared_dir / f"{photos.file_stem(key)}.jpg").write_bytes(image)
