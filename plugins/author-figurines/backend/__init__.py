@@ -609,3 +609,7 @@ def activate(plugin: Plugin) -> None:
         response = send_file(path, max_age=86400)
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
+
+    # Quests and milestones as they stand now, not only at the next hourly check (an author picked
+    # by an earlier version gets its quest at once).
+    plugin.jobs.enqueue("evaluate", key="evaluate", delay=5)
