@@ -248,6 +248,20 @@ async def main():
                         await wait_for(lambda: page.locator("[data-fg-makerow]:not([hidden])").count())
                         and await page.locator("button[data-fg-now]").count() == 1,
                     )
+                    listed = await page.eval_on_selector_all(
+                        ".fg-author .s-title", "els => els.map(e => e.firstChild.textContent.trim())"
+                    )
+                    check("Settings lists only the authors waiting for the user", listed == ["Ed Five"], listed)
+                    summary = await page.locator("[data-fg-summary]").inner_text()
+                    check("… and sums up the rest of the collection", "1 unlocked" in summary, summary)
+                    check(
+                        "… with Don't know them next to the photos",
+                        await page.locator('.fg-author [data-fg-act="unknown"]').count() == 1,
+                    )
+                    await page.locator("[data-fg-summary]").scroll_into_view_if_needed()
+                    await page.set_viewport_size({"width": 1300, "height": 1500})
+                    await shot(page, "figurines-settings")
+                    await page.set_viewport_size({"width": 1300, "height": 900})
                     await page.keyboard.press("Escape")
                     await page.click(entry)
                     await page.wait_for_selector(".fg-shelf")

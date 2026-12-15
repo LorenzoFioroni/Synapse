@@ -2,9 +2,14 @@
 graph and the notes' citations. OpenAlex's global counts are mixed in later (``final_scores``).
 
 For each library paper p by author a:
-    personal(a) = sum over p of w_pos(a, p) * (1 + 0.5 * cited_by_library(p) + 1.0 * notes_citing(p))
+    personal(a) = sum over p of w_pos(a, p) * (1 + 0.5 * cited_by_library(p) + 1.0 * notes_citing(p)
+                                          + 1.0 * [p has annotations] + 1.0 * [p has a paper note])
 with w_pos 1 for the first or last author, 0.5 for a middle one and 0.1 on papers with more than
 20 authors, so a large collaboration does not make everyone on it influential.
+
+Only people the user is likely to know are picked (``familiar``): the first or last author of a
+library paper, or the author of a paper the user cited in a note, annotated or wrote a paper note
+on; and of those only the POOL best. Rarity is the place in that pool.
 """
 
 from __future__ import annotations
@@ -17,6 +22,9 @@ from backend.plugins import scholarly
 
 LIBRARY_CITE = 0.5
 NOTE_CITE = 1.0
+ANNOTATED = 1.0
+PAPER_NOTE = 1.0
+POOL = 100
 LARGE_TEAM = 20
 MIN_PAPERS = 2
 PERSONAL_SHARE = 0.75  # the rest is the author's citations worldwide (log scale)
@@ -53,15 +61,25 @@ def candidates(
     cited_by_library: dict[str, int],
     note_cites: dict[str, int],
     leave_out: set[str],
+    annotated: set[str] | frozenset[str] = frozenset(),
+    paper_notes: set[str] | frozenset[str] = frozenset(),
 ) -> list[dict]:
     """Authors with at least MIN_PAPERS papers in the library, best personal score first:
-    ``{"key", "name", "personal", "papers": [{"id", "doi", "title", "year", "weight"}]}``."""
+    ``{"key", "name", "personal", "known", "papers": [{"id", "doi", "title", "year", "weight"}]}``;
+    ``annotated`` and ``paper_notes`` are the ids of the items with annotations, with a paper note."""
     people: dict[str, dict] = {}
     for item in items:
         authors = scholarly.split_authors(item.get("authors") or "")
         cites = cited_by_library.get(item["id"], 0)
         noted = note_cites.get((item.get("citation_key") or "").lower(), 0)
-        worth = 1 + LIBRARY_CITE * cites + NOTE_CITE * noted
+        read = item["id"] in annotated or item["id"] in paper_notes
+        worth = (
+            1
+            + LIBRARY_CITE * cites
+            + NOTE_CITE * noted
+            + ANNOTATED * (item["id"] in annotated)
+            + PAPER_NOTE * (item["id"] in paper_notes)
+        )
         seen: set[str] = set()
         for i, (family, given) in enumerate(authors):
             key = name_key(family, given)
@@ -69,7 +87,9 @@ def candidates(
                 continue
             seen.add(key)
             weight = position_weight(i, len(authors))
-            who = people.setdefault(key, {"key": key, "names": {}, "personal": 0.0, "papers": []})
+            who = people.setdefault(key, {"key": key, "names": {}, "personal": 0.0, "papers": [], "known": False})
+            # someone the user is likely to know: leads a paper, or wrote one the user worked with
+            who["known"] = who["known"] or weight == 1.0 or bool(noted) or read
             full = f"{given} {family}".strip()
             who["names"][full] = who["names"].get(full, 0) + 1
             who["personal"] += weight * worth
@@ -89,9 +109,22 @@ def candidates(
         # the most common spelling, the longest on a tie ("Jane Doe" over "J. Doe")
         name = max(who["names"], key=lambda n: (who["names"][n], len(n)))
         papers = sorted(who["papers"], key=lambda p: -p["weight"])
-        out.append({"key": who["key"], "name": name, "personal": round(who["personal"], 3), "papers": papers})
+        out.append(
+            {
+                "key": who["key"],
+                "name": name,
+                "personal": round(who["personal"], 3),
+                "known": who["known"],
+                "papers": papers,
+            }
+        )
     out.sort(key=lambda c: (-c["personal"], c["name"]))
     return out
+
+
+def familiar(people: list[dict], size: int = POOL) -> list[dict]:
+    """The ``size`` best of the people the user is likely to know (``candidates``' order kept)."""
+    return [p for p in people if p["known"]][:size]
 
 
 def final_scores(people: list[dict]) -> list[dict]:

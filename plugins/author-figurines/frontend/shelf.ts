@@ -188,6 +188,7 @@ function mountCard(p: PluginContext, a: Author, el: HTMLElement, hooks: CardHook
       <button class="btn btn-ghost btn-sm" data-fg-do="regenerate">Make again</button>
       <button class="btn btn-ghost btn-sm" data-fg-photo>Use another photo</button>
       <button class="btn btn-ghost btn-sm" data-fg-link>Photo from a link</button>
+      <button class="btn btn-ghost btn-sm" data-fg-do="unknown">Don't know them</button>
       <button class="btn btn-ghost btn-sm fg-danger" data-fg-do="skip">Wrong person: remove</button>`;
   };
   drawActions(0);
@@ -212,6 +213,7 @@ function mountCard(p: PluginContext, a: Author, el: HTMLElement, hooks: CardHook
       const what = t.dataset.fgDo;
       void act(async () => {
         if (what === 'skip' && !(await p.ui.confirm('Its images are deleted and this author is never picked again.', { title: 'Remove this figurine?', confirm: 'Remove', danger: true }))) return false;
+        if (what === 'unknown' && !(await p.ui.confirm('Its images are deleted, and another author you are more likely to know comes in a few minutes.', { title: `Replace ${a.name}?`, confirm: 'Replace', danger: true }))) return false;
         await p.backend.post(`/authors/${enc(a.key)}/${what}`);
         if (what === 'regenerate') p.notify(`${a.name}: a new figurine is made tonight.`, { type: 'info', transient: true });
       });

@@ -198,10 +198,12 @@ These are contributed plugins, off until turned on; safe mode stops them:
 - **Author Figurines** (`plugins/author-figurines`, API 1.17): every few days
   (*Days between new authors*, default 7) new authors of the library (*Authors each time*,
   default 2), each with up to four candidate portrait photos. Influence is
-  mostly personal: each library paper adds 1, plus 0.5 per library paper citing it and 1 per note
-  citing it, weighted by the author's place (first or last 1, middle 0.5, teams over 20 authors
-  0.1); authors need two papers in the library. An author's place among all of them, those picked
-  before included, sets their rarity (top 5 % legendary, then 15 % epic, 30 % rare, the rest
+  mostly personal: each library paper adds 1, plus 0.5 per library paper citing it, 1 per note
+  citing it, 1 when its PDF has annotations and 1 when it has a paper note, weighted by the
+  author's place (first or last 1, middle 0.5, teams over 20 authors 0.1); authors need two papers
+  in the library. Only people the user likely knows count: the first or last author of a library
+  paper, or an author of a paper cited in a note, annotated or with a paper note, and of those the
+  100 best. An author's place in that pool, those picked before included, sets their rarity (top 5 % legendary, then 15 % epic, 30 % rare, the rest
   common). The first author of a collection is the most influential; after that each new author's
   rarity is drawn at random with those odds, and the author is the most influential not picked
   yet of that rarity: the 30 best are looked up in OpenAlex by their papers' DOIs (disambiguated
@@ -210,9 +212,11 @@ These are contributed plugins, off until turned on; safe mode stops them:
   Google Images through SerpApi with the user's key (kept in the plugin's data, never returned to
   the app), `"Given Family" Institution` with the face filter, results on the institution's site
   first, downloaded with `"web-images"`. *Your author names* and *Never make a figurine of* leave
-  people out. Settings shows the authors picked and their photos, and **Find Now**.
+  people out. Settings sums up the collection and has **Find Now** and **Make Now**; below, only the
+  authors waiting for a photo, with their candidates.
   The user picks the right photo (**This is them**), or **None of these**, **Add a photo**,
-  **Photo from a link** (an image address, fetched by the server) or **Skip this author**; the app crops it to 944×1104 and sends it as a JPEG, so the server needs no
+  **Photo from a link** (an image address, fetched by the server), **Don't know them** (removed,
+  and another author is picked at once) or **Skip this author**; the app crops it to 944×1104 and sends it as a JPEG, so the server needs no
   image library. The night after (*Make figurines from/until*, default 03:00–06:00, this
   computer's time), FLUX.1 Kontext in LocalAI (*Image model*, default `flux-kontext`; the
   deployment's `localai` service, else *LocalAI address* on this computer) turns it into a stylized
@@ -236,7 +240,7 @@ These are contributed plugins, off until turned on; safe mode stops them:
   portrait on a plinth, locked ones as their silhouette with the quest's progress. A figurine's
   card (a dialog; a screen on phones) has the photo's credit, the author's papers in the library
   and the notes citing them, a Google Scholar search, the frame upgrade, **Make again**, **Use
-  another photo** and **Wrong person: remove**; the page's second tab lists the milestones. The
+  another photo**, **Photo from a link**, **Don't know them** and **Wrong person: remove**; the page's second tab lists the milestones. The
   review stays in Settings, where the page's banner leads.
 - **Citation Counts** (`plugins/citation-counts`): how often each paper is cited, from OpenAlex
   and Semantic Scholar, as a *Citations* column, a search filter (`citations:>100`, also in smart

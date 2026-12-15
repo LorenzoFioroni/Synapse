@@ -109,17 +109,22 @@ def activate(plugin: Plugin) -> None:
         note_cites: dict[str, int] = {}
         for _, k in snap.cites:
             note_cites[k] = note_cites.get(k, 0) + 1
-        # Everyone, the authors already picked included, sets the rarity bands: an author's rarity
-        # is their place in the whole library, whatever was picked before.
-        everyone = ranking.candidates(items, cited, note_cites, leave_out())
+        # Everyone the user likely knows, the authors already picked included, sets the rarity
+        # bands: an author's rarity is their place in that pool, whatever was picked before.
+        annotated = set(snap.annotations)
+        by_key = {str(i.get("citation_key") or "").casefold(): i["id"] for i in items if i.get("citation_key")}
+        paper_notes = {by_key[k] for n in plugin.notes.list() if (k := str(n.get("paper") or "").casefold()) in by_key}
+        everyone = ranking.familiar(ranking.candidates(items, cited, note_cites, leave_out(), annotated, paper_notes))
         total = len(everyone)
         for i, person in enumerate(everyone):
             person["rank"] = i + 1
             person["rarity"] = ranking.rarity(i + 1, total)
-        taken = {r["key"]: r["rarity"] for r in db.query("SELECT key, rarity FROM authors")}
+        rows = db.query("SELECT key, rarity, status FROM authors")
+        taken = {r["key"]: r["rarity"] for r in rows}
         collected: dict[str, int] = {}
-        for r in taken.values():
-            collected[r] = collected.get(r, 0) + 1
+        for r in rows:  # the odds count only what stayed in the collection
+            if r["status"] != "rejected":
+                collected[r["rarity"]] = collected.get(r["rarity"], 0) + 1
         want = extra or int(plugin.settings.get("per_run") or 2)
         key = serpapi_key()
         picked: list[str] = []
@@ -527,6 +532,13 @@ def activate(plugin: Plugin) -> None:
         author(key)
         drop_files(key, candidates=True, made=True)
         set_status(key, "rejected", figure=None)
+        return {"status": "rejected"}
+
+    @plugin.route("/authors/<key>/unknown", methods=("POST",))
+    def unknown(key: str):
+        """The user does not know them: removed like a skip, and another author comes now."""
+        skip(key)
+        plugin.jobs.enqueue("run", 1, key=f"replace-{key}")
         return {"status": "rejected"}
 
     @plugin.route("/authors/<key>/regenerate", methods=("POST",))

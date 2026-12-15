@@ -1,9 +1,10 @@
-// Author Figurines' part of its section in Settings: when the next authors come, the photo search
-// key, the image model, and the authors picked: pick the right photo for each (it is cropped here to
-// the model's size and sent), and see where each one is. The collection itself is the Figurines
-// page (shelf.ts).
+// Author Figurines' part of its section in Settings: a line on the collection, when the next authors
+// come, the photo search key, the image model, and only the authors that need the user: pick the
+// right photo for each (it is cropped here to the model's size and sent). Everything about a
+// figurine once its photo is picked is on its card, on the Figurines page (shelf.ts), so this list
+// stays short however large the collection grows.
 import type { PluginContext } from '../../../frontend/src/plugins/api.js';
-import { chooseFromLink, cropped, enc, figureUrl, photoUrl, hour, PAGE, spareUpgrades, tell, waiting, WAITING_POLL, type Author, type Milestone, type Photo, type Status } from './common.js';
+import { chooseFromLink, cropped, enc, photoUrl, hour, PAGE, tell, waiting, WAITING_POLL, type Author, type Photo, type Status } from './common.js';
 import { registerPage } from './shelf.js';
 
 const CHECK_EVERY = 30 * 60 * 1000;
@@ -25,10 +26,17 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
     <p class="lead">Every few days, the most influential authors of your library not collected yet, each with
       photos found on Wikimedia Commons and, with a SerpApi key, Google Images. Pick the right photo; its figurine is made the night after.</p>
     <div class="card">
+      <div class="setting"><div class="s-text"><div class="s-title">Your collection</div><div class="s-desc" data-fg-summary>…</div></div>
+        <div class="s-control"><button class="btn btn-sm btn-primary" data-fg-page>${icon('star', 'icon-sm')} Show the Figurines</button></div></div>
       <div class="setting"><div class="s-text"><div class="s-title">Next authors</div><div class="s-desc" data-fg-when>…</div></div>
         <div class="s-control"><button class="btn btn-sm" data-fg-run>${icon('refresh', 'icon-sm')} Find Now</button></div></div>
       <div class="setting" data-fg-makerow hidden><div class="s-text"><div class="s-title">Figurines to make</div><div class="s-desc" data-fg-makestate></div></div>
-        <div class="s-control"><button class="btn btn-sm btn-primary" data-fg-now>Make Now</button></div></div>
+        <div class="s-control"><button class="btn btn-sm" data-fg-now>Make Now</button></div></div>
+    </div>
+    <h3 class="fg-heading" data-fg-needs hidden>Waiting for you</h3>
+    <div data-fg-list></div>
+    <h3 class="fg-heading">Setup</h3>
+    <div class="card">
       <div class="setting"><div class="s-text"><div class="s-title">Image model</div><div class="s-desc" data-fg-model>…</div></div>
         <div class="s-control"><button class="btn btn-sm" data-fg-check>Check Again</button></div></div>
       <div class="setting stack"><div class="s-text"><div class="s-title">SerpApi key</div>
@@ -37,11 +45,10 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
         <div style="display:flex;gap:8px"><input class="input mono" type="password" data-fg-key autocomplete="off" spellcheck="false" placeholder="Paste the key">
           <button class="btn btn-sm" data-fg-savekey>Save</button></div></div>
     </div>
-    <div data-fg-list></div>
-    <p class="fg-more"><button class="btn btn-sm" data-fg-page>${icon('star', 'icon-sm')} Show the Figurines</button>
-      Your collection, its quests and the milestones.</p>
     <input type="file" accept="image/jpeg,image/png,image/webp" data-fg-file hidden>`;
   const when = el.querySelector<HTMLElement>('[data-fg-when]')!;
+  const summary = el.querySelector<HTMLElement>('[data-fg-summary]')!;
+  const needsHead = el.querySelector<HTMLElement>('[data-fg-needs]')!;
   const modelState = el.querySelector<HTMLElement>('[data-fg-model]')!;
   const makeRow = el.querySelector<HTMLElement>('[data-fg-makerow]')!;
   const makeState = el.querySelector<HTMLElement>('[data-fg-makestate]')!;
@@ -50,7 +57,6 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
   const keyState = el.querySelector<HTMLElement>('[data-fg-keystate]')!;
   const keyInput = el.querySelector<HTMLInputElement>('[data-fg-key]')!;
   const fileInput = el.querySelector<HTMLInputElement>('[data-fg-file]')!;
-  let spare = 0;   // upgrades earned and not given yet
   let uploadFor = '';
   let making = false;
   let poll = 0;
@@ -70,14 +76,12 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
       case 'review': return `<button class="btn btn-ghost btn-sm" data-fg-act="none" data-key="${k}">None of these</button>
         <button class="btn btn-ghost btn-sm" data-fg-add="${k}">Add a photo</button>
         <button class="btn btn-ghost btn-sm" data-fg-link="${k}">Photo from a link</button>
+        <button class="btn btn-ghost btn-sm" data-fg-act="unknown" data-key="${k}">Don't know them</button>
         <button class="btn btn-ghost btn-sm" data-fg-act="skip" data-key="${k}">Skip this author</button>`;
       case 'no_photo': return `<button class="btn btn-sm" data-fg-add="${k}">Add a photo</button>
         <button class="btn btn-ghost btn-sm" data-fg-link="${k}">Photo from a link</button>
+        <button class="btn btn-ghost btn-sm" data-fg-act="unknown" data-key="${k}">Don't know them</button>
         <button class="btn btn-ghost btn-sm" data-fg-act="skip" data-key="${k}">Skip this author</button>`;
-      case 'confirmed': return '';
-      case 'made': return `${a.unlocked_at && spare && a.frame !== 'holo' ? `<button class="btn btn-sm" data-fg-act="frame" data-key="${k}">${icon('star', 'icon-sm')} ${a.frame ? 'Holographic' : 'Gold'} Frame</button>` : ''}
-        <button class="btn btn-ghost btn-sm" data-fg-act="regenerate" data-key="${k}">Make Again</button>
-        <button class="btn btn-ghost btn-sm" data-fg-act="skip" data-key="${k}" data-confirm>Wrong person: remove</button>`;
       default: return '';
     }
   };
@@ -85,21 +89,27 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
     switch (a.status) {
       case 'review': return 'Pick the photo that shows them.';
       case 'no_photo': return 'No photo of them was found. Add one, or skip them.';
-      case 'confirmed': return (making ? 'Photo picked: the figurine is being made now (about two minutes each).' : `Photo picked: the figurine is made between ${hour(night[0])} and ${hour(night[1])}.`) + (a.error ? ` Last try: ${escapeHtml(a.error)}` : '');
-      case 'made': return a.unlocked_at ? `Unlocked ${formatDate(a.unlocked_at, false)}.` : `Figurine made ${a.made_at ? formatDate(a.made_at, false) : ''}; it stays a silhouette on the shelf until the quest is done.`;
       default: return '';
     }
   };
-  const authorHtml = (a: Author) => {
-    const shown = a.status === 'review' ? a.photos : a.photos.filter((ph) => ph.chosen);
-    return `
+  const authorHtml = (a: Author) => `
     <div class="setting stack fg-author"><div class="s-text"><div class="s-title">${escapeHtml(a.name)}
       <span class="fg-rarity fg-${escapeHtml(a.rarity)}">${escapeHtml(a.rarity)}</span></div>
       <div class="s-desc">#${a.rank} in your library${a.institution ? ` · ${escapeHtml(a.institution)}` : ''} · ${a.papers.length} papers${a.citations != null ? ` · ${a.citations.toLocaleString()} citations` : ''}</div>
-      <div class="s-desc">${stateLine(a)}</div>
-      ${a.quest && !a.unlocked_at ? `<div class="s-desc fg-quest">${icon('flag', 'icon-sm')} Quest: ${escapeHtml(a.quest.text)} <progress max="${a.quest.goal}" value="${a.quest.progress}"></progress> ${a.quest.progress}/${a.quest.goal}</div>` : ''}</div>
-      <div class="fg-photos">${a.status === 'made' && a.unlocked_at ? `<figure class="fg-photo fg-figure${a.frame ? ` fg-frame-${escapeHtml(a.frame)}` : ''}"><img src="${figureUrl(a)}" alt="Figurine of ${escapeHtml(a.name)}"></figure>` : ''}${shown.map((ph) => photoHtml(a, ph)).join('')}</div>
+      <div class="s-desc">${stateLine(a)}</div></div>
+      ${a.photos.length ? `<div class="fg-photos">${a.photos.map((ph) => photoHtml(a, ph)).join('')}</div>` : ''}
       <div class="fg-actions">${actions(a)}</div></div>`;
+  const summaryText = (st: Status) => {
+    const all = st.authors.filter((a) => a.status !== 'rejected');
+    if (!all.length) return 'No figurines yet: the first authors come at the next look.';
+    const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+    const unlocked = all.filter((a) => a.unlocked_at).length;
+    const locked = all.filter((a) => a.status === 'made' && !a.unlocked_at).length;
+    const toMake = all.filter((a) => a.status === 'confirmed').length;
+    const toPick = all.filter((a) => a.status === 'review' || a.status === 'no_photo').length;
+    const parts = [unlocked && `${unlocked} unlocked`, locked && `${locked} with a quest to do`,
+      toMake && `${toMake} to be made`, toPick && `${toPick} waiting for a photo`].filter(Boolean);
+    return `${count(all.length, 'figurine')}: ${parts.join(', ')}.`;
   };
 
   const draw = (st: Status) => {
@@ -121,13 +131,13 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
     makeState.textContent = making
       ? `Making ${waitingNow === 1 ? 'the figurine' : `${waitingNow} figurines`}, about two minutes each. This page updates when they are done.`
       : `${waitingNow === 1 ? 'One photo is' : `${waitingNow} photos are`} picked: made tonight between ${hour(night[0])} and ${hour(night[1])}, or now.`;
-    const shown = st.authors.filter((a) => a.status !== 'rejected');
-    list.innerHTML = shown.length ? `<div class="card">${shown.map(authorHtml).join('')}</div>` : '';
+    summary.textContent = summaryText(st);
+    // only who needs the user; the rest is on the Figurines page
+    const needs = st.authors.filter((a) => a.status === 'review' || a.status === 'no_photo');
+    needsHead.hidden = !needs.length;
+    list.innerHTML = needs.length ? `<div class="card">${needs.map(authorHtml).join('')}</div>` : '';
   };
   const refresh = async () => {
-    try {
-      spare = spareUpgrades((await p.backend.get<{ milestones: Milestone[] }>('/achievements')).milestones);
-    } catch { /* shown with the authors' error below */ }
     try { const st = await p.backend.get<Status>('/status'); if (alive) draw(st); }
     catch (e) { if (alive) when.textContent = (e as Error).message; }
   };
@@ -160,8 +170,8 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
     } else if (t.dataset.fgAct && t.dataset.key) {
       const key = t.dataset.key, what = t.dataset.fgAct;
       void act(async () => {
-        if (t.dataset.confirm && !(await p.ui.confirm('Its images are deleted and this author is never picked again.', { title: 'Remove this figurine?', confirm: 'Remove', danger: true }))) return;
         await p.backend.post(`/authors/${enc(key)}/${what}`);
+        if (what === 'unknown') followRun();   // another author comes now
       });
     } else if ('fgPage' in t.dataset) {
       p.pages.open(PAGE);
@@ -182,8 +192,7 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
     });
   });
   el.querySelector('[data-fg-check]')!.addEventListener('click', () => void checkModel());
-  el.querySelector('[data-fg-run]')!.addEventListener('click', async () => {
-    await p.backend.post('/run');
+  const followRun = () => {
     when.textContent = 'Looking for authors and photos…';
     const timer = window.setInterval(async () => {
       if (!alive) return window.clearInterval(timer);
@@ -191,6 +200,10 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
       if (alive) draw(st);
       if (!st.running) window.clearInterval(timer);
     }, 3000);
+  };
+  el.querySelector('[data-fg-run]')!.addEventListener('click', async () => {
+    await p.backend.post('/run');
+    followRun();
   });
   el.querySelector('[data-fg-savekey]')!.addEventListener('click', async () => {
     try {

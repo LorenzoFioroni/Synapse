@@ -248,6 +248,17 @@ def test_next_run_skips_picked_and_handles_a_refused_key(client, svc, web):
     assert sorted(a["name"] for a in st["authors"]) == ["Jane Doe", "Mary Major", "Richard Roe"]
 
 
+def test_an_author_the_user_does_not_know_is_replaced(client, svc, web):
+    start(client, svc, per_run=1)
+    library(client)
+    (doe,) = run(client)["authors"]
+    client.post(f"/api/plugins/{PID}/authors/doe%7Cj/unknown")
+    st = wait_for(client, lambda s: s["runs"] == 3 and not s["running"])
+    by_name = {a["name"]: a["status"] for a in st["authors"]}
+    # no key here, so the others have no photo: each is tried, as a run does
+    assert by_name.pop("Jane Doe") == "rejected" and set(by_name) == {"Mary Major", "Richard Roe"}
+
+
 def test_bad_keys_and_photo_ids_are_refused(client, svc, web):
     start(client, svc, web_search="none")
     assert client.put(f"/api/plugins/{PID}/serpapi-key", json={"key": "not a key!"}).status_code == 400
@@ -271,6 +282,23 @@ def test_candidates_weigh_position_library_and_note_citations():
         ranking.rarity(1, 3) == "legendary" and ranking.rarity(2, 10) == "epic" and ranking.rarity(10, 10) == "common"
     )
     assert ranking.key_of_display("José Álvarez-Ruiz") == "alvarezruiz|j"
+
+
+def test_only_people_the_user_likely_knows_are_picked():
+    items = [  # Mid is only ever in the middle, on papers nobody worked with
+        {"id": "a", "authors": "Lead, Ann; Mid, Max; Last, Lou", "citation_key": "a1"},
+        {"id": "b", "authors": "Last, Lou; Mid, Max; Lead, Ann", "citation_key": "b1"},
+        {"id": "c", "authors": "Lead, Ann; Mid, Max; Read, Rita; Last, Lou", "citation_key": "c1"},
+        {"id": "d", "authors": "Last, Lou; Read, Rita; Mid, Max; Lead, Ann", "citation_key": "d1"},
+    ]
+    people = ranking.candidates(items, {}, {}, set())
+    assert {p["name"] for p in ranking.familiar(people)} == {"Ann Lead", "Lou Last"}
+    # a paper the user annotated or wrote a paper note on counts, and makes its authors known
+    people = ranking.candidates(items, {}, {}, set(), annotated={"c"}, paper_notes={"d"})
+    scores = {p["name"]: p["personal"] for p in people}
+    assert scores["Rita Read"] == 0.5 * 2 + 0.5 * 2
+    assert len(ranking.familiar(people)) == 4  # Mid too: he is on those papers
+    assert [p["name"] for p in ranking.familiar(people, size=1)] == ["Ann Lead"]
 
 
 # ----------------------------------------------------------------- review and portraits
