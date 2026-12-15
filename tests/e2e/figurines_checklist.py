@@ -242,6 +242,15 @@ async def main():
                     )
                     await page.click('[data-fg-tab="shelf"]')
                     await page.wait_for_selector(".fg-shelf")
+                    await page.click("[data-fg-review]")
+                    check(
+                        "Settings has one Make Now for every photo picked",
+                        await wait_for(lambda: page.locator("[data-fg-makerow]:not([hidden])").count())
+                        and await page.locator("button[data-fg-now]").count() == 1,
+                    )
+                    await page.keyboard.press("Escape")
+                    await page.click(entry)
+                    await page.wait_for_selector(".fg-shelf")
                     await page.evaluate("document.documentElement.dataset.theme = 'dark'")
                     check("the dark theme keeps the shelf legible", await page.locator(".fg-name").first.is_visible())
                     check("no page errors on the desktop", not errors, errors)

@@ -99,6 +99,7 @@ function mountShelf(p: PluginContext, el: HTMLElement, view: View): () => void {
   const refresh = async () => {
     try {
       const [s, m] = await Promise.all([p.backend.get<Status>('/status'), p.backend.get<{ milestones: Milestone[] }>('/achievements')]);
+      if (st?.making && !s.making) void tell(p).catch(() => undefined);   // done: say which are ready
       st = s; milestones = m.milestones;
       draw();
       window.clearTimeout(poll);

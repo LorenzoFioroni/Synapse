@@ -27,6 +27,8 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
     <div class="card">
       <div class="setting"><div class="s-text"><div class="s-title">Next authors</div><div class="s-desc" data-fg-when>…</div></div>
         <div class="s-control"><button class="btn btn-sm" data-fg-run>${icon('refresh', 'icon-sm')} Find Now</button></div></div>
+      <div class="setting" data-fg-makerow hidden><div class="s-text"><div class="s-title">Figurines to make</div><div class="s-desc" data-fg-makestate></div></div>
+        <div class="s-control"><button class="btn btn-sm btn-primary" data-fg-now>Make Now</button></div></div>
       <div class="setting"><div class="s-text"><div class="s-title">Image model</div><div class="s-desc" data-fg-model>…</div></div>
         <div class="s-control"><button class="btn btn-sm" data-fg-check>Check Again</button></div></div>
       <div class="setting stack"><div class="s-text"><div class="s-title">SerpApi key</div>
@@ -41,6 +43,9 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
     <input type="file" accept="image/jpeg,image/png,image/webp" data-fg-file hidden>`;
   const when = el.querySelector<HTMLElement>('[data-fg-when]')!;
   const modelState = el.querySelector<HTMLElement>('[data-fg-model]')!;
+  const makeRow = el.querySelector<HTMLElement>('[data-fg-makerow]')!;
+  const makeState = el.querySelector<HTMLElement>('[data-fg-makestate]')!;
+  const makeButton = el.querySelector<HTMLButtonElement>('[data-fg-now]')!;
   const list = el.querySelector<HTMLElement>('[data-fg-list]')!;
   const keyState = el.querySelector<HTMLElement>('[data-fg-keystate]')!;
   const keyInput = el.querySelector<HTMLInputElement>('[data-fg-key]')!;
@@ -67,7 +72,7 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
         <button class="btn btn-ghost btn-sm" data-fg-act="skip" data-key="${k}">Skip this author</button>`;
       case 'no_photo': return `<button class="btn btn-sm" data-fg-add="${k}">Add a photo</button>
         <button class="btn btn-ghost btn-sm" data-fg-act="skip" data-key="${k}">Skip this author</button>`;
-      case 'confirmed': return `<button class="btn btn-ghost btn-sm" data-fg-now>Make Now</button>`;
+      case 'confirmed': return '';
       case 'made': return `${a.unlocked_at && spare && a.frame !== 'holo' ? `<button class="btn btn-sm" data-fg-act="frame" data-key="${k}">${icon('star', 'icon-sm')} ${a.frame ? 'Holographic' : 'Gold'} Frame</button>` : ''}
         <button class="btn btn-ghost btn-sm" data-fg-act="regenerate" data-key="${k}">Make Again</button>
         <button class="btn btn-ghost btn-sm" data-fg-act="skip" data-key="${k}" data-confirm>Wrong person: remove</button>`;
@@ -97,6 +102,7 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
 
   const draw = (st: Status) => {
     night = st.night;
+    if (making && !st.making) void tell(p).catch(() => undefined);   // done: say which are ready
     making = st.making;
     window.clearTimeout(poll);
     if (waiting(st)) poll = window.setTimeout(() => void refresh(), WAITING_POLL);
@@ -105,6 +111,14 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
       : 'Not looked yet.';
     keyState.textContent = st.serpapi_key_set ? 'A key is saved.' : st.web_search === 'serpapi' ? 'No key yet: only Wikimedia Commons is searched.' : '';
     if (st.model_status) modelState.textContent = st.model_status;
+    // one button for every figurine waiting: they are made one after the other
+    const waitingNow = st.authors.filter((a) => a.status === 'confirmed').length;
+    makeRow.hidden = !waitingNow && !making;
+    makeButton.disabled = making;
+    makeButton.innerHTML = making ? '<span class="spinner"></span> Making…' : 'Make Now';
+    makeState.textContent = making
+      ? `Making ${waitingNow === 1 ? 'the figurine' : `${waitingNow} figurines`}, about two minutes each. This page updates when they are done.`
+      : `${waitingNow === 1 ? 'One photo is' : `${waitingNow} photos are`} picked: made tonight between ${hour(night[0])} and ${hour(night[1])}, or now.`;
     const shown = st.authors.filter((a) => a.status !== 'rejected');
     list.innerHTML = shown.length ? `<div class="card">${shown.map(authorHtml).join('')}</div>` : '';
   };
@@ -145,7 +159,9 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
     } else if ('fgPage' in t.dataset) {
       p.pages.open(PAGE);
     } else if ('fgNow' in t.dataset) {
-      void act(async () => { await p.backend.post('/make-now'); making = true; p.notify('Making the figurines now: about two minutes each.', { type: 'info', transient: true }); });
+      making = true;
+      makeButton.disabled = true;
+      void act(async () => { await p.backend.post('/make-now'); });
     }
   });
   fileInput.addEventListener('change', () => {
