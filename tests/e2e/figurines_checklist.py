@@ -167,7 +167,12 @@ async def main():
                     await page.goto(BASE)
                     entry = f'#sidebar [data-page="{PID}.shelf"]'
                     check("the page has a sidebar entry", await wait_for(lambda: page.is_visible(entry), 15))
-                    check("… with the count of authors to review", "1" in (await page.locator(entry).inner_text()))
+                    check(
+                        "… with the count of authors to review",
+                        await wait_for(
+                            lambda: page.evaluate(f"(document.querySelector('{entry}')?.innerText || '').includes('1')")
+                        ),
+                    )
                     await page.click(entry)
                     await page.wait_for_selector(".fg-shelf")
                     shelves = await page.eval_on_selector_all(".fg-shelf h3", "els => els.map(e => e.textContent)")
@@ -252,6 +257,9 @@ async def main():
                     await phone.wait_for_selector(".fg-shelf")
                     box = await phone.evaluate("({ w: innerWidth, s: document.documentElement.scrollWidth })")
                     check("a phone shows the shelf, with no sideways overflow", box["s"] <= box["w"], box)
+                    left = await phone.evaluate("document.querySelector('.fg-shelf h3').getBoundingClientRect().left")
+                    check("… with a margin at the sides", left >= 12, left)
+                    await shot(phone, "figurines-phone-shelf")
                     await phone.locator('[data-fg-open="one|a"]').tap()
                     check(
                         "… and the card as a screen of its own",

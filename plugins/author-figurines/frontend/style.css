@@ -23,6 +23,8 @@
 
 /* The Figurines page */
 [data-plugin="author-figurines"] .fg-page { padding: 24px 28px 40px; overflow: auto; height: 100%; box-sizing: border-box; }
+/* on a phone the page's own element carries data-plugin, inside the phone's scrolling screen */
+[data-plugin="author-figurines"].fg-page { padding: 14px 16px 28px; box-sizing: border-box; }
 [data-plugin="author-figurines"] .fg-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
 [data-plugin="author-figurines"] .fg-sub { color: var(--text-2); font-size: var(--fs-sm); margin-top: 2px; }
 [data-plugin="author-figurines"] .fg-tabs { display: flex; gap: 2px; padding: 2px; border-radius: var(--radius); background: var(--bg-hover); }
