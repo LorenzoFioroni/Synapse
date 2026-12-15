@@ -211,8 +211,8 @@ These are contributed plugins, off until turned on; safe mode stops them:
   the app), `"Given Family" Institution` with the face filter, results on the institution's site
   first, downloaded with `"web-images"`. *Your author names* and *Never make a figurine of* leave
   people out. Settings shows the authors picked and their photos, and **Find Now**.
-  The user picks the right photo (**This is them**), or **None of these**, **Add a photo** or
-  **Skip this author**; the app crops it to 944×1104 and sends it as a JPEG, so the server needs no
+  The user picks the right photo (**This is them**), or **None of these**, **Add a photo**,
+  **Photo from a link** (an image address, fetched by the server) or **Skip this author**; the app crops it to 944×1104 and sends it as a JPEG, so the server needs no
   image library. The night after (*Make figurines from/until*, default 03:00–06:00, this
   computer's time), FLUX.1 Kontext in LocalAI (*Image model*, default `flux-kontext`; the
   deployment's `localai` service, else *LocalAI address* on this computer) turns it into a stylized

@@ -298,7 +298,10 @@ def activate(plugin: Plugin) -> None:
         by_author: dict[str, list[dict]] = {}
         for p in db.query("SELECT * FROM photos ORDER BY id"):
             by_author.setdefault(p["author"], []).append(
-                {k: p[k] for k in ("id", "source", "match", "page_url", "license", "license_url", "artist", "chosen")}
+                {
+                    k: p[k]
+                    for k in ("id", "source", "match", "file", "page_url", "license", "license_url", "artist", "chosen")
+                }
             )
         for a in authors:
             a["papers"] = json.loads(a["papers"])
@@ -482,6 +485,33 @@ def activate(plugin: Plugin) -> None:
         (prepared_dir / f"{photos.file_stem(key)}.jpg").write_bytes(image)
         set_status(key, "confirmed", confirmed_at=_now(), error="", notified=1, silhouette=None)
         return {"status": "confirmed"}
+
+    @plugin.route("/authors/<key>/photo-from-link", methods=("POST",))
+    def photo_from_link(key: str):
+        """A photo the user found on the web, by its address: fetched like a search result
+        (public websites only, an image only) and kept as one of the author's photos, for the app
+        to crop and choose."""
+        a, url = author(key), str(body().get("url") or "").strip()
+        if a["status"] == "rejected":
+            raise PluginError(f"{a['name']} was skipped.")
+        if not url.lower().startswith(("http://", "https://")) or len(url) > 2000:
+            raise PluginError("Give the address of an image, starting with https://.")
+        try:
+            content = plugin.http.get_image(url).content
+        except HttpError as e:
+            raise PluginError(f"That image could not be fetched: {e}") from e
+        ext = photos.ext_of(content)
+        if not ext:
+            raise PluginError("That address does not point to a JPEG, PNG or WebP image.")
+        photo_dir.mkdir(parents=True, exist_ok=True)
+        name = f"{photos.file_stem(key)}-link-{int(datetime.now().timestamp())}{ext}"
+        (photo_dir / name).write_bytes(content)
+        with db.session() as c:
+            photo_id = c.execute(
+                "INSERT INTO photos (author, source, file, page_url, image_url) VALUES (?, 'link', ?, ?, ?)",
+                (key, name, url, url),
+            ).lastrowid
+        return {"id": photo_id, "file": name}
 
     @plugin.route("/authors/<key>/none", methods=("POST",))
     def none_right(key: str):

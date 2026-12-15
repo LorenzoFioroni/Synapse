@@ -2,7 +2,7 @@
 // to the model, and the silhouette shown while a figurine is locked.
 import type { PluginContext } from '../../../frontend/src/plugins/api.js';
 
-export interface Photo { id: number; source: string; match: string; page_url: string; license: string; license_url: string; artist: string; chosen: number }
+export interface Photo { id: number; source: string; match: string; file: string; page_url: string; license: string; license_url: string; artist: string; chosen: number }
 export interface Author {
   key: string; name: string; institution: string | null; rank: number; rarity: string; score: number;
   personal: number; citations: number | null; status: string; papers: string[]; photos: Photo[];
@@ -26,6 +26,9 @@ const WIDTH = 944, HEIGHT = 1104;   // portrait.SIZE in the backend
 
 export const hour = (h: number) => `${String(h).padStart(2, '0')}:00`;
 export const enc = encodeURIComponent;
+/** A photo's address, with its file name: ids can come back after photos are removed, and the
+    browser keeps photos for a day. */
+export const photoUrl = (ph: { id: number; file: string }) => `${BASE}/photo/${ph.id}?v=${enc(ph.file)}`;
 export const figureUrl = (a: Author) => `${BASE}/figure/${enc(a.key)}?t=${enc(a.made_at || '')}`;
 
 /** While figurines are being made, the pages ask again this often, so they show them once made. */
@@ -52,6 +55,19 @@ export async function cropped(src: string): Promise<string> {
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin);
+}
+
+/** Ask for an image's address, fetch it on the server as one of the author's photos, and choose
+    it (cropped here like any photo). False when the user cancelled. */
+export async function chooseFromLink(p: PluginContext, key: string, name: string): Promise<boolean> {
+  const url = await p.ui.prompt('Image address', {
+    title: `A photo of ${name} from the web`, placeholder: 'https://…', confirm: 'Use This Photo',
+    hint: 'Right-click the photo on its page and copy the image address.',
+  });
+  if (!url?.trim()) return false;
+  const ph = await p.backend.post<{ id: number; file: string }>(`/authors/${enc(key)}/photo-from-link`, { url: url.trim() });
+  await p.backend.post(`/authors/${enc(key)}/choose`, { photo_id: ph.id, image: await cropped(photoUrl(ph)) });
+  return true;
 }
 
 const silhouettes = new Map<string, Promise<string | null>>();

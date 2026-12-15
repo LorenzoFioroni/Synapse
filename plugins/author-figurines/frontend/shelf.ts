@@ -2,7 +2,7 @@
 // question mark, with the quest that unlocks them), each figurine's card, and the milestones.
 // The photo review stays in Settings, where the banner leads.
 import type { PluginContext, PhoneNav } from '../../../frontend/src/plugins/api.js';
-import { cropped, enc, figureUrl, hour, PAGE, silhouette, spareUpgrades, tell, waiting, WAITING_POLL, type Author, type Card, type Milestone, type Status } from './common.js';
+import { chooseFromLink, cropped, enc, figureUrl, hour, PAGE, silhouette, spareUpgrades, tell, waiting, WAITING_POLL, type Author, type Card, type Milestone, type Status } from './common.js';
 
 const SHELVES: [string, string[]][] = [['Legendary', ['legendary']], ['Epic', ['epic']], ['Rare and common', ['rare', 'common']]];
 
@@ -151,7 +151,7 @@ function mountCard(p: PluginContext, a: Author, el: HTMLElement, hooks: CardHook
   const chosen = a.photos.find((ph) => ph.chosen);
   const credit = !chosen ? '' : chosen.source === 'wikimedia'
     ? `Photo: ${escapeHtml(chosen.artist || 'Wikimedia Commons')}, ${chosen.license_url ? `<a href="${escapeHtml(chosen.license_url)}" target="_blank" rel="noopener">${escapeHtml(chosen.license)}</a>` : escapeHtml(chosen.license)}, Wikimedia Commons`
-    : chosen.source === 'upload' ? 'Photo: yours' : `Photo: <a href="${escapeHtml(chosen.page_url)}" target="_blank" rel="noopener noreferrer">found on Google Images</a>`;
+    : chosen.source === 'upload' ? 'Photo: yours' : chosen.source === 'link' ? `Photo: <a href="${escapeHtml(chosen.page_url)}" target="_blank" rel="noopener noreferrer">from your link</a>` : `Photo: <a href="${escapeHtml(chosen.page_url)}" target="_blank" rel="noopener noreferrer">found on Google Images</a>`;
   const scholar = `https://scholar.google.com/scholar?q=${encodeURIComponent(`author:"${a.name}"`)}`;
   el.innerHTML = `<div class="fg-card">
     <div class="fg-card-art">
@@ -187,6 +187,7 @@ function mountCard(p: PluginContext, a: Author, el: HTMLElement, hooks: CardHook
     actions.innerHTML = `${!locked && spare && a.frame !== 'holo' ? `<button class="btn btn-sm" data-fg-do="frame">${icon('star', 'icon-sm')} ${next} frame (${spare} upgrade${spare > 1 ? 's' : ''})</button>` : ''}
       <button class="btn btn-ghost btn-sm" data-fg-do="regenerate">Make again</button>
       <button class="btn btn-ghost btn-sm" data-fg-photo>Use another photo</button>
+      <button class="btn btn-ghost btn-sm" data-fg-link>Photo from a link</button>
       <button class="btn btn-ghost btn-sm fg-danger" data-fg-do="skip">Wrong person: remove</button>`;
   };
   drawActions(0);
@@ -201,6 +202,12 @@ function mountCard(p: PluginContext, a: Author, el: HTMLElement, hooks: CardHook
     else if (t.dataset.fgItem) hooks.openItem(t.dataset.fgItem);
     else if (t.dataset.fgNote) hooks.openNote(t.dataset.fgNote);
     else if ('fgPhoto' in t.dataset) { fileInput.value = ''; fileInput.click(); }
+    else if ('fgLink' in t.dataset) {
+      void act(async () => {
+        if (!(await chooseFromLink(p, a.key, a.name))) return false;
+        p.notify(`${a.name}: the figurine is made again tonight from that photo.`, { type: 'info', transient: true });
+      });
+    }
     else if (t.dataset.fgDo) {
       const what = t.dataset.fgDo;
       void act(async () => {

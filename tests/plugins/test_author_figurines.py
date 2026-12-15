@@ -322,6 +322,17 @@ def test_none_of_these_and_a_missing_model(client, svc, web):
     (mine,) = client.get(f"/api/plugins/{PID}/status").get_json()["authors"][0]["photos"]
     assert mine["source"] == "upload" and mine["chosen"] == 1
     assert client.get(f"/api/plugins/{PID}/photo/{mine['id']}").data == JPEG
+    assert "-upload-" in mine["file"]  # in the photo's address, so a new photo is never a cached old one
+    # a photo from a link: fetched, kept as the user's, and only images are taken
+    bad = client.post(f"{url}/photo-from-link", json={"url": "ftp://news.example.com/x.jpg"})
+    assert bad.status_code == 400
+    assert client.post(f"{url}/photo-from-link", json={"url": "https://broken.example.com/x"}).status_code == 400
+    got = client.post(f"{url}/photo-from-link", json={"url": "https://news.example.com/doe.jpg"}).get_json()
+    linked = next(
+        p for p in client.get(f"/api/plugins/{PID}/status").get_json()["authors"][0]["photos"] if p["id"] == got["id"]
+    )
+    assert linked["source"] == "link" and linked["file"] == got["file"]
+    assert client.get(f"/api/plugins/{PID}/photo/{got['id']}").data == JPEG
     client.post(f"/api/plugins/{PID}/make-now")
     st = wait_for(client, lambda s: "no model named flux-kontext" in s["model_status"])
     assert st["authors"][0]["status"] == "confirmed" and not web.generated

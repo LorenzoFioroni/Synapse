@@ -3,7 +3,7 @@
 // the model's size and sent), and see where each one is. The collection itself is the Figurines
 // page (shelf.ts).
 import type { PluginContext } from '../../../frontend/src/plugins/api.js';
-import { BASE, cropped, enc, figureUrl, hour, PAGE, spareUpgrades, tell, waiting, WAITING_POLL, type Author, type Milestone, type Photo, type Status } from './common.js';
+import { chooseFromLink, cropped, enc, figureUrl, photoUrl, hour, PAGE, spareUpgrades, tell, waiting, WAITING_POLL, type Author, type Milestone, type Photo, type Status } from './common.js';
 import { registerPage } from './shelf.js';
 
 const CHECK_EVERY = 30 * 60 * 1000;
@@ -57,10 +57,10 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
 
   const credit = (ph: Photo) => ph.source === 'wikimedia'
     ? `${escapeHtml(ph.artist || 'Wikimedia Commons')}, ${ph.license_url ? `<a href="${escapeHtml(ph.license_url)}" target="_blank" rel="noopener">${escapeHtml(ph.license)}</a>` : escapeHtml(ph.license)}`
-    : ph.source === 'upload' ? 'Your photo' : `<a href="${escapeHtml(ph.page_url)}" target="_blank" rel="noopener noreferrer">Google Images</a>`;
+    : ph.source === 'upload' ? 'Your photo' : ph.source === 'link' ? `<a href="${escapeHtml(ph.page_url)}" target="_blank" rel="noopener noreferrer">Your link</a>` : `<a href="${escapeHtml(ph.page_url)}" target="_blank" rel="noopener noreferrer">Google Images</a>`;
   const how = (ph: Photo) => ph.match === 'orcid' ? 'Matched by ORCID' : ph.match === 'doi' ? 'Matched by a paper' : 'Found by name and institution';
   const photoHtml = (a: Author, ph: Photo) => `<figure class="fg-photo">
-      <img src="${BASE}/photo/${ph.id}" alt="" loading="lazy">
+      <img src="${photoUrl(ph)}" alt="" loading="lazy">
       <figcaption>${how(ph)}<br>${credit(ph)}</figcaption>
       ${a.status === 'review' ? `<button class="btn btn-sm" data-fg-choose="${escapeHtml(a.key)}" data-photo="${ph.id}">${icon('check', 'icon-sm')} This is them</button>` : ''}
     </figure>`;
@@ -69,8 +69,10 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
     switch (a.status) {
       case 'review': return `<button class="btn btn-ghost btn-sm" data-fg-act="none" data-key="${k}">None of these</button>
         <button class="btn btn-ghost btn-sm" data-fg-add="${k}">Add a photo</button>
+        <button class="btn btn-ghost btn-sm" data-fg-link="${k}">Photo from a link</button>
         <button class="btn btn-ghost btn-sm" data-fg-act="skip" data-key="${k}">Skip this author</button>`;
       case 'no_photo': return `<button class="btn btn-sm" data-fg-add="${k}">Add a photo</button>
+        <button class="btn btn-ghost btn-sm" data-fg-link="${k}">Photo from a link</button>
         <button class="btn btn-ghost btn-sm" data-fg-act="skip" data-key="${k}">Skip this author</button>`;
       case 'confirmed': return '';
       case 'made': return `${a.unlocked_at && spare && a.frame !== 'holo' ? `<button class="btn btn-sm" data-fg-act="frame" data-key="${k}">${icon('star', 'icon-sm')} ${a.frame ? 'Holographic' : 'Gold'} Frame</button>` : ''}
@@ -144,8 +146,13 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
     if (!t) return;
     if (t.dataset.fgChoose) {
       const key = t.dataset.fgChoose, id = Number(t.dataset.photo);
+      const src = t.closest('figure')?.querySelector('img')?.getAttribute('src') || '';
       t.disabled = true;
-      void act(async () => p.backend.post(`/authors/${enc(key)}/choose`, { photo_id: id, image: await cropped(`${BASE}/photo/${id}`) }));
+      void act(async () => p.backend.post(`/authors/${enc(key)}/choose`, { photo_id: id, image: await cropped(src) }));
+    } else if (t.dataset.fgLink) {
+      const key = t.dataset.fgLink;
+      const name = t.closest('.fg-author')?.querySelector('.s-title')?.firstChild?.textContent?.trim() || 'them';
+      void act(async () => { await chooseFromLink(p, key, name); });
     } else if (t.dataset.fgAdd) {
       uploadFor = t.dataset.fgAdd;
       fileInput.value = '';
