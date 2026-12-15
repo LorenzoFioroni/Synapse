@@ -200,8 +200,11 @@ def activate(plugin: Plugin) -> None:
         return datetime.now(timezone.utc) - datetime.fromisoformat(last) >= timedelta(days=days)
 
     @plugin.job("run", retries=2)
-    def run_job(extra: int = 0) -> None:
+    def run_job(extra: int = 0, milestone: str = "") -> None:
         run(extra)
+        if milestone:  # the milestone's extra author came: given
+            with db.session() as c:
+                c.execute("UPDATE milestones SET used = 1 WHERE id = ?", (milestone,))
 
     @plugin.schedule("check", every="1h")
     def check() -> None:
@@ -238,10 +241,16 @@ def activate(plugin: Plugin) -> None:
             with db.session() as c:
                 c.execute("INSERT INTO milestones (id, earned_at, reward) VALUES (?, ?, ?)", (m.id, now, m.reward))
             plugin.log.info("Milestone earned: %s", m.title)
-            if m.reward == "extra":
-                with db.session() as c:
-                    c.execute("UPDATE milestones SET used = 1 WHERE id = ?", (m.id,))
-                plugin.jobs.enqueue("run", 1, key=f"extra-{m.id}")
+        # Extra authors earned and not given yet: a run that failed (no network, say) is tried
+        # again, at most once a day, so a failing search does not spend the photo search's quota.
+        tried = dict(state.get("extra_tried") or {})
+        for row in db.query("SELECT id FROM milestones WHERE reward = 'extra' AND used = 0"):
+            last = tried.get(row["id"])
+            if last and datetime.fromisoformat(last) > datetime.now(timezone.utc) - timedelta(days=1):
+                continue
+            tried[row["id"]] = now
+            plugin.jobs.enqueue("run", 1, row["id"], key=f"extra-{row['id']}")
+        state.set("extra_tried", tried)
 
     @plugin.on("note.saved")
     def note_saved(event: dict) -> None:

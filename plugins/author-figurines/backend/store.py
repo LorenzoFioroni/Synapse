@@ -79,4 +79,9 @@ SCHEMA = [
     """
     UPDATE authors SET silhouette = NULL;
     """,
+    # an extra author is given when its run succeeds, no longer when it is earned: one whose run
+    # failed is looked for again
+    """
+    UPDATE milestones SET used = 0 WHERE reward = 'extra';
+    """,
 ]

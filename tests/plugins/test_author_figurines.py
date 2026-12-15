@@ -379,6 +379,24 @@ def test_authors_picked_before_quests_get_one(client, svc, web):
     assert st["authors"][0]["quest"]["progress"] == 0
 
 
+def test_an_extra_author_is_given_once_its_run_succeeds(client, svc, web):
+    import sqlite3
+
+    start(client, svc, per_run=1)
+    library(client)
+    runs = client.get(f"/api/plugins/{PID}/status").get_json()["runs"]
+    db = svc.config.data_dir / "plugin-data" / PID / "figurines.sqlite"
+    with sqlite3.connect(db) as c:  # earned, its author not given yet (an earlier run failed)
+        c.execute(
+            "INSERT INTO milestones (id, earned_at, reward) VALUES ('weaver', '2026-12-14T00:00:00+00:00', 'extra')"
+        )
+    note = client.post("/api/notes/note", json={"title": "Any"}).get_json()
+    client.put("/api/notes/note", json={"path": note["path"], "text": "Words.", "hash": note["hash"]})
+    wait_for(client, lambda s: s["runs"] > runs and not s["running"])
+    ms = {m["id"]: m for m in client.get(f"/api/plugins/{PID}/achievements").get_json()["milestones"]}
+    assert ms["weaver"]["used"]
+
+
 def snap(**kw):
     base = {"items": [], "cites": [], "fetched": set(), "annotations": {}, "tasks_done": 0, "note_days": set()}
     return achievements.Snapshot(**{**base, **kw})
