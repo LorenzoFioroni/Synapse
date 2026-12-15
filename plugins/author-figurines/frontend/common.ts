@@ -11,7 +11,7 @@ export interface Author {
 }
 export interface Milestone { id: string; title: string; text: string; goal: number; value: number; reward: string; earned_at: string | null; used: boolean; notified: boolean }
 export interface Status {
-  runs: number; last_run: string | null; next_run: string | null; running: boolean; last_note: string;
+  runs: number; last_run: string | null; next_run: string | null; running: boolean; making: boolean; last_note: string;
   web_search: string; serpapi_key_set: boolean; model_status: string; night: [number, number]; authors: Author[];
 }
 export interface Card {
@@ -27,6 +27,10 @@ const WIDTH = 944, HEIGHT = 1104;   // portrait.SIZE in the backend
 export const hour = (h: number) => `${String(h).padStart(2, '0')}:00`;
 export const enc = encodeURIComponent;
 export const figureUrl = (a: Author) => `${BASE}/figure/${enc(a.key)}?t=${enc(a.made_at || '')}`;
+
+/** While figurines are being made, the pages ask again this often, so they show them once made. */
+export const WAITING_POLL = 15000;
+export const waiting = (st: Status) => st.making;
 
 /** Upgrades earned and not given to a figurine yet. */
 export const spareUpgrades = (ms: Milestone[]) => ms.filter((m) => m.earned_at && m.reward === 'upgrade' && !m.used).length;
@@ -52,8 +56,8 @@ export async function cropped(src: string): Promise<string> {
 
 const silhouettes = new Map<string, Promise<string | null>>();
 
-/** The silhouette the model made (black on white) as a transparent image with the figure's outline
-    in black, or null when there is none or it does not look like one (then the shelf shows "?").
+/** The silhouette: the figure the model put on a green screen, the green made clear and the rest
+    black, or null when there is none or it does not look like one (then the shelf shows "?").
     Kept per author and figure, as the drawing is a little work. */
 export function silhouette(a: Author): Promise<string | null> {
   if (!a.silhouette) return Promise.resolve(null);
@@ -79,17 +83,17 @@ async function drawSilhouette(src: string): Promise<string | null> {
   const px = data.data;
   let dark = 0;
   for (let i = 0; i < px.length; i += 4) {
-    const lum = 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
-    // white → clear, black → solid, a soft edge between
-    const alpha = Math.max(0, Math.min(1, (200 - lum) / 120));
+    const green = px[i + 1] - Math.max(px[i], px[i + 2]);
+    // green screen → clear, anything else → solid, a soft edge between
+    const alpha = Math.max(0, Math.min(1, (110 - green) / 60));
     if (alpha > 0.5) dark++;
     px[i] = px[i + 1] = px[i + 2] = 17;
     px[i + 3] = Math.round(alpha * 255);
   }
   const share = dark / (w * h);
-  // A person's outline covers some of the picture, never nearly all of it: anything else is not a
-  // silhouette (the model kept the colours, or blacked out the background too).
-  if (share < 0.08 || share > 0.8) return null;
+  // A person covers part of the picture, never nearly all of it: anything else means the model
+  // did not put the figure on a green screen.
+  if (share < 0.1 || share > 0.92) return null;
   ctx.putImageData(data, 0, 0);
   return canvas.toDataURL('image/png');
 }

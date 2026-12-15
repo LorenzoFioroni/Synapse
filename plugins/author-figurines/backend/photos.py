@@ -212,7 +212,10 @@ def find(http, person: dict, info: dict, folder: Path, serpapi_key: str | None) 
         for filename in _claims(entity, "P18")[:1]:
             photo = commons_photo(http, filename)
             if photo and photo["image_url"]:
-                save(http.get(photo["image_url"]).content, {"source": "wikimedia", "match": how, **photo})
+                try:
+                    save(http.get(photo["image_url"]).content, {"source": "wikimedia", "match": how, **photo})
+                except (HttpError, PluginError):
+                    pass  # Commons failing for one photo: the web search may still find some
     if serpapi_key and len(out) < MAX_CANDIDATES:
         results = [x for x in google_results(http, person["name"], info.get("institution"), serpapi_key) if usable(x)]
         results.sort(key=lambda x: not on_domain(x.get("link", ""), info.get("inst_domain")))

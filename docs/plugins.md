@@ -215,8 +215,8 @@ These are contributed plugins, off until turned on; safe mode stops them:
   computer's time), FLUX.1 Kontext in LocalAI (*Image model*, default `flux-kontext`; the
   deployment's `localai` service, else *LocalAI address* on this computer) turns it into a stylized
   3D portrait, one at a time ([Docker](docker.md#the-image-model-for-author-figurines)), and then
-  a silhouette of it (black on white, from the figure; the app makes the white clear and shows a
-  question mark when the result does not look like a silhouette). **Make
+  the figure again on a green screen, which the app keys out into the silhouette shown while it is
+  locked (a question mark when there is none, or the green is missing). **Make
   Again** uses another seed; **Wrong person: remove** deletes the images and never picks the author
   again. The app notifies when photos wait for review and when a figurine is made.
   Figurines are earned: each author picked gets a **quest** on their own work, in turn *cite one of

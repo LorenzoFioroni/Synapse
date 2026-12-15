@@ -293,7 +293,7 @@ def test_pick_a_photo_and_make_the_figurine(client, svc, web):
     assert sent["seed"] == 1 and "Pixar-like" in sent["prompt"] and "beard" not in sent["prompt"]
     assert client.get(f"/api/plugins/{PID}/figure/doe%7Cj").data == PNG
     # the silhouette shown while it is locked, made from the figure
-    assert "silhouette" in outline["prompt"] and outline["ref_images"] == [base64.b64encode(PNG).decode()]
+    assert "green" in outline["prompt"] and outline["ref_images"] == [base64.b64encode(PNG).decode()]
     assert client.get(f"/api/plugins/{PID}/silhouette/doe%7Cj").data == PNG
     # again with another seed, at the next night
     client.post(f"{url}/regenerate")

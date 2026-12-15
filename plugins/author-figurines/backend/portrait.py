@@ -22,12 +22,12 @@ PROMPT = (
     "slightly larger expressive eyes, warm soft studio lighting. Keep the exact same person and facial "
     "identity, the same hairstyle and facial hair (or none), the same expression, clothes and pose."
 )
-# Made from the finished figure, for the shelf to show while it is locked: Kontext keeps the
-# composition, so the outline matches the figure's.
+# For the silhouette shown while a figurine is locked: the finished figure on a green screen, which
+# the app keys out into a black shape. (Asked for a silhouette directly, Kontext draws line art.)
 SILHOUETTE_PROMPT = (
-    "Turn the character into a flat solid pure black silhouette on a plain pure white background. "
-    "Keep the exact outline of the head, hair, shoulders and clothes, the same size and position. "
-    "No face, no details, no shading, no text."
+    "Replace the entire background with a flat, uniform, pure bright green (#00FF00) chroma key screen. "
+    "Keep the character exactly the same: same outline, hair, face, clothes, size and position. "
+    "No shadows on the background."
 )
 DEFAULT_SERVER = "http://127.0.0.1:8080"
 TIMEOUT = (10, 900)  # connect, then up to 15 minutes for the image (loading the model included)

@@ -3,7 +3,7 @@
 // the model's size and sent), and see where each one is. The collection itself is the Figurines
 // page (shelf.ts).
 import type { PluginContext } from '../../../frontend/src/plugins/api.js';
-import { BASE, cropped, enc, figureUrl, hour, PAGE, spareUpgrades, tell, type Author, type Milestone, type Photo, type Status } from './common.js';
+import { BASE, cropped, enc, figureUrl, hour, PAGE, spareUpgrades, tell, waiting, WAITING_POLL, type Author, type Milestone, type Photo, type Status } from './common.js';
 import { registerPage } from './shelf.js';
 
 const CHECK_EVERY = 30 * 60 * 1000;
@@ -47,6 +47,8 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
   const fileInput = el.querySelector<HTMLInputElement>('[data-fg-file]')!;
   let spare = 0;   // upgrades earned and not given yet
   let uploadFor = '';
+  let making = false;
+  let poll = 0;
 
   const credit = (ph: Photo) => ph.source === 'wikimedia'
     ? `${escapeHtml(ph.artist || 'Wikimedia Commons')}, ${ph.license_url ? `<a href="${escapeHtml(ph.license_url)}" target="_blank" rel="noopener">${escapeHtml(ph.license)}</a>` : escapeHtml(ph.license)}`
@@ -76,7 +78,7 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
     switch (a.status) {
       case 'review': return 'Pick the photo that shows them.';
       case 'no_photo': return 'No photo of them was found. Add one, or skip them.';
-      case 'confirmed': return `Photo picked: the figurine is made between ${hour(night[0])} and ${hour(night[1])}.` + (a.error ? ` Last try: ${escapeHtml(a.error)}` : '');
+      case 'confirmed': return (making ? 'Photo picked: the figurine is being made now (about two minutes each).' : `Photo picked: the figurine is made between ${hour(night[0])} and ${hour(night[1])}.`) + (a.error ? ` Last try: ${escapeHtml(a.error)}` : '');
       case 'made': return a.unlocked_at ? `Unlocked ${formatDate(a.unlocked_at, false)}.` : `Figurine made ${a.made_at ? formatDate(a.made_at, false) : ''}; it stays a silhouette on the shelf until the quest is done.`;
       default: return '';
     }
@@ -95,6 +97,9 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
 
   const draw = (st: Status) => {
     night = st.night;
+    making = st.making;
+    window.clearTimeout(poll);
+    if (waiting(st)) poll = window.setTimeout(() => void refresh(), WAITING_POLL);
     when.textContent = st.running ? 'Looking for authors and photos…'
       : st.last_run ? `Last looked ${formatDate(st.last_run, true)}; next after ${formatDate(st.next_run || '', false)}.` + (st.last_note ? ` ${st.last_note}` : '')
       : 'Not looked yet.';
@@ -140,7 +145,7 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
     } else if ('fgPage' in t.dataset) {
       p.pages.open(PAGE);
     } else if ('fgNow' in t.dataset) {
-      void act(async () => { await p.backend.post('/make-now'); p.notify('Making the figurine now: about two minutes.', { type: 'info', transient: true }); });
+      void act(async () => { await p.backend.post('/make-now'); making = true; p.notify('Making the figurines now: about two minutes each.', { type: 'info', transient: true }); });
     }
   });
   fileInput.addEventListener('change', () => {
@@ -173,5 +178,5 @@ function mount(p: PluginContext, el: HTMLElement): () => void {
     } catch (e) { p.notify((e as Error).message, { type: 'error', transient: true }); }
   });
   void refresh().then(() => { if (!modelState.textContent || modelState.textContent === '…') void checkModel(); });
-  return () => { alive = false; };
+  return () => { alive = false; window.clearTimeout(poll); };
 }

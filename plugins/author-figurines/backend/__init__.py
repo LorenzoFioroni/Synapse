@@ -257,13 +257,15 @@ def activate(plugin: Plugin) -> None:
                 if quest
                 else None
             )
+        jobs = {j["name"] for j in plugin.jobs.pending()}
         last = state.get("last_run")
         days = int(plugin.settings.get("every_days") or 7)
         runs = db.query("SELECT id, note FROM runs ORDER BY id DESC LIMIT 1")
         return {
             "last_run": last,
             "next_run": (datetime.fromisoformat(last) + timedelta(days=days)).isoformat() if last else None,
-            "running": bool(plugin.jobs.pending()),
+            "running": "run" in jobs,
+            "making": "make" in jobs,
             "runs": runs[0]["id"] if runs else 0,
             "last_note": runs[0]["note"] if runs else "",
             "web_search": plugin.settings.get("web_search"),

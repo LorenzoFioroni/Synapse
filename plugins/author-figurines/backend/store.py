@@ -75,4 +75,8 @@ SCHEMA = [
     """
     ALTER TABLE authors ADD COLUMN silhouette TEXT;
     """,
+    # silhouettes are now made from a green screen: the earlier ones (line drawings) are made again
+    """
+    UPDATE authors SET silhouette = NULL;
+    """,
 ]

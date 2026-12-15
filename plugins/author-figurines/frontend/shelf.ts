@@ -2,7 +2,7 @@
 // question mark, with the quest that unlocks them), each figurine's card, and the milestones.
 // The photo review stays in Settings, where the banner leads.
 import type { PluginContext, PhoneNav } from '../../../frontend/src/plugins/api.js';
-import { cropped, enc, figureUrl, hour, PAGE, silhouette, spareUpgrades, tell, type Author, type Card, type Milestone, type Status } from './common.js';
+import { cropped, enc, figureUrl, hour, PAGE, silhouette, spareUpgrades, tell, waiting, WAITING_POLL, type Author, type Card, type Milestone, type Status } from './common.js';
 
 const SHELVES: [string, string[]][] = [['Legendary', ['legendary']], ['Epic', ['epic']], ['Rare and common', ['rare', 'common']]];
 
@@ -35,6 +35,7 @@ function mountShelf(p: PluginContext, el: HTMLElement, view: View): () => void {
   let tab: 'shelf' | 'milestones' = 'shelf';
   let st: Status | null = null;
   let milestones: Milestone[] = [];
+  let poll = 0;
   el.classList.add('fg-page');
   el.innerHTML = `
     <header class="fg-head"><div class="fg-sub" data-fg-sub></div>
@@ -48,7 +49,7 @@ function mountShelf(p: PluginContext, el: HTMLElement, view: View): () => void {
   const tile = (a: Author) => {
     const made = a.status === 'made';
     const locked = !made || !a.unlocked_at;
-    const note = !made ? `Made tonight from ${hour(st!.night[0])}`
+    const note = !made ? (st!.making ? 'Being made now' : `Made tonight from ${hour(st!.night[0])}`)
       : locked && a.quest ? `${a.quest.text} · ${a.quest.progress}/${a.quest.goal}` : '';
     return `<button class="fg-tile${locked ? ' fg-locked' : ''}" data-fg-open="${escapeHtml(a.key)}" ${made ? '' : 'disabled'}
         aria-label="${escapeHtml(a.name)}${locked ? ', locked' : ''}">
@@ -100,6 +101,8 @@ function mountShelf(p: PluginContext, el: HTMLElement, view: View): () => void {
       const [s, m] = await Promise.all([p.backend.get<Status>('/status'), p.backend.get<{ milestones: Milestone[] }>('/achievements')]);
       st = s; milestones = m.milestones;
       draw();
+      window.clearTimeout(poll);
+      if (alive && waiting(s)) poll = window.setTimeout(() => void refresh(), WAITING_POLL);
     } catch (e) { if (alive) body.textContent = (e as Error).message; }
   };
 
@@ -116,7 +119,7 @@ function mountShelf(p: PluginContext, el: HTMLElement, view: View): () => void {
   const off = p.onChange((kinds) => { if (kinds.includes('plugins')) void refresh(); });
   void refresh();
   void tell(p).catch(() => undefined);
-  return () => { alive = false; off(); el.classList.remove('fg-page'); };
+  return () => { alive = false; off(); window.clearTimeout(poll); el.classList.remove('fg-page'); };
 }
 
 function openModal(p: PluginContext, a: Author, host: HTMLElement, changed: () => void): void {

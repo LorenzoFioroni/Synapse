@@ -54,11 +54,11 @@ def figure_png():
 
 
 def silhouette_png():
-    # a head and shoulders in black on white
+    # the figure on a green screen: a head and shoulders in colour on green
     def px(x, y):
         head = (x - 59) ** 2 + (y - 50) ** 2 < 28**2
         body = y > 85 and abs(x - 59) < 20 + (y - 85)
-        return (0, 0, 0) if head or body else (255, 255, 255)
+        return (200, 150, 120) if head or body else (0, 255, 0)
 
     return png(118, 138, px)
 
@@ -181,7 +181,7 @@ async def main():
                         await page.locator('[data-fg-open="one|a"] .fg-bust img').count() == 1,
                     )
                     check(
-                        "a locked one shows its silhouette, drawn from the model's black on white",
+                        "a locked one shows its silhouette, keyed out of the model's green screen",
                         await wait_for(lambda: page.locator('[data-fg-open="two|b"] img.fg-sil').count()),
                     )
                     check(
