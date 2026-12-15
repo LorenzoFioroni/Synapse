@@ -67,6 +67,7 @@ GROUPS = [
     (("frontend/src/views/notes/offlineConflict.ts", "backend/notes/history/recorder.py"), {"offline_notes"}),
     (("frontend/src/views/notes/fileOps.ts",), {"offline_folders", "offline_places"}),
     (("plugins/autocompletion/*",), {"assist", "notes"}),
+    (("plugins/author-figurines/*",), {"figurines"}),
 ]
 
 

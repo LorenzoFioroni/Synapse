@@ -19,3 +19,87 @@
 [data-plugin="author-figurines"] .fg-quest progress, [data-plugin="author-figurines"] .s-control progress { width: 90px; accent-color: var(--accent); }
 [data-plugin="author-figurines"] .fg-count { font-size: var(--fs-xs); color: var(--text-2); min-width: 52px; text-align: right; }
 [data-plugin="author-figurines"] .fg-heading { margin: 20px 0 8px; font-size: var(--fs); }
+[data-plugin="author-figurines"] .fg-more { display: flex; align-items: center; gap: 10px; margin: 16px 0 0; color: var(--text-2); font-size: var(--fs-sm); }
+
+/* The Figurines page */
+[data-plugin="author-figurines"] .fg-page { padding: 24px 28px 40px; overflow: auto; height: 100%; box-sizing: border-box; }
+/* on a phone the page's own element carries data-plugin, inside the phone's scrolling screen */
+[data-plugin="author-figurines"].fg-page { padding: 14px 16px 28px; box-sizing: border-box; }
+[data-plugin="author-figurines"] .fg-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
+[data-plugin="author-figurines"] .fg-sub { color: var(--text-2); font-size: var(--fs-sm); margin-top: 2px; }
+[data-plugin="author-figurines"] .fg-tabs { display: flex; gap: 2px; padding: 2px; border-radius: var(--radius); background: var(--bg-hover); }
+[data-plugin="author-figurines"] .fg-tab { border: 0; background: none; color: var(--text-2); font: inherit; font-size: var(--fs-sm); padding: 5px 12px; border-radius: var(--radius-sm); cursor: pointer; }
+[data-plugin="author-figurines"] .fg-tab[aria-selected="true"] { background: var(--bg); color: var(--text); box-shadow: var(--shadow-sm); }
+[data-plugin="author-figurines"] .fg-tab:focus-visible, [data-plugin="author-figurines"] .fg-tile:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+[data-plugin="author-figurines"] .fg-banner { display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin-bottom: 20px; border-radius: var(--radius); background: var(--accent-soft); color: var(--text); font-size: var(--fs-sm); }
+[data-plugin="author-figurines"] .fg-banner span { flex: 1; }
+[data-plugin="author-figurines"] .fg-empty { color: var(--text-2); }
+[data-plugin="author-figurines"] .fg-shelf { margin-bottom: 22px; }
+[data-plugin="author-figurines"] .fg-shelf h3 { margin: 0 0 6px; font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-2); }
+/* a wooden-ish shelf: the row stands on a thick bottom edge */
+[data-plugin="author-figurines"] .fg-row { display: flex; flex-wrap: wrap; gap: 14px 22px; padding: 14px 18px 0; background: var(--bg-elev); border: 1px solid var(--border); border-bottom: 10px solid color-mix(in srgb, #b89a6a 55%, var(--bg)); border-radius: var(--radius) var(--radius) 4px 4px; }
+[data-plugin="author-figurines"] .fg-tile { width: 118px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 0 0 10px; border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; border-radius: var(--radius); }
+[data-plugin="author-figurines"] .fg-tile:disabled { cursor: default; }
+[data-plugin="author-figurines"] .fg-tile:not(:disabled):hover .fg-bust { transform: translateY(-3px); }
+[data-plugin="author-figurines"] .fg-bust { --rim: #a1a1aa; position: relative; z-index: 1; width: 104px; height: 104px; border-radius: 50%; overflow: hidden; border: 3px solid var(--rim); background: var(--bg-hover); display: flex; align-items: center; justify-content: center; transition: transform 0.15s var(--ease); box-sizing: border-box; }
+[data-plugin="author-figurines"] .fg-bust img, [data-plugin="author-figurines"] .fg-card-portrait img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 18%; display: block; }
+[data-plugin="author-figurines"] .fg-plinth { width: 86px; height: 14px; margin-top: -12px; border-radius: 50%; background: var(--rim, #a1a1aa); }
+[data-plugin="author-figurines"] .fg-r-legendary { --rim: #d4a017; }
+[data-plugin="author-figurines"] .fg-r-epic { --rim: #8a4fd8; }
+[data-plugin="author-figurines"] .fg-r-rare { --rim: #2b7bd6; }
+[data-plugin="author-figurines"] .fg-r-common { --rim: #a1a1aa; }
+[data-plugin="author-figurines"] .fg-tile:has(.fg-r-legendary) .fg-plinth { background: #d4a017; }
+[data-plugin="author-figurines"] .fg-tile:has(.fg-r-epic) .fg-plinth { background: #8a4fd8; }
+[data-plugin="author-figurines"] .fg-tile:has(.fg-r-rare) .fg-plinth { background: #2b7bd6; }
+[data-plugin="author-figurines"] .fg-locked .fg-bust, [data-plugin="author-figurines"] .fg-card-portrait:has(.fg-q, .fg-sil) { background: radial-gradient(circle at 50% 40%, #f4f1ea, #d9d4c9); }
+[data-plugin="author-figurines"] .fg-locked .fg-plinth { opacity: 0.6; }
+[data-plugin="author-figurines"] .fg-q { font-size: 34px; font-weight: 700; color: #6b6b73; }
+[data-plugin="author-figurines"] .fg-sil { object-fit: contain !important; }
+[data-plugin="author-figurines"] .fg-name { font-size: var(--fs-xs); font-weight: 600; text-align: center; line-height: 1.25; }
+[data-plugin="author-figurines"] .fg-note { font-size: 11px; color: var(--text-2); text-align: center; line-height: 1.3; }
+[data-plugin="author-figurines"] .fg-bust.fg-frame-gold { border-width: 4px; box-shadow: 0 0 0 2px #f3d36b; }
+[data-plugin="author-figurines"] .fg-bust.fg-frame-holo { border-width: 4px; border-color: transparent; background: linear-gradient(var(--bg-hover), var(--bg-hover)) padding-box, conic-gradient(#8a4fd8, #2b7bd6, #2fb5a0, #d4a017, #d65fa0, #8a4fd8) border-box; box-shadow: 0 0 12px rgba(138, 79, 216, 0.45); }
+[data-plugin="author-figurines"] .fg-milestones { display: flex; flex-direction: column; gap: 8px; max-width: 760px; }
+[data-plugin="author-figurines"] .fg-milestone { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-elev); }
+[data-plugin="author-figurines"] .fg-medal { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--bg-hover); color: var(--text-3); flex: none; }
+[data-plugin="author-figurines"] .fg-earned .fg-medal { background: #d4a017; color: #fff; }
+[data-plugin="author-figurines"] .fg-m-text { flex: 1; min-width: 0; }
+[data-plugin="author-figurines"] .fg-m-title { font-weight: 600; }
+[data-plugin="author-figurines"] .fg-m-desc { font-size: var(--fs-xs); color: var(--text-2); }
+[data-plugin="author-figurines"] .fg-milestone progress { width: 90px; accent-color: var(--accent); }
+
+/* The figurine's card: a dialog on the desktop, a screen of its own on a phone */
+[data-plugin="author-figurines"] .fg-modal-back { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.45); display: flex; align-items: center; justify-content: center; padding: 24px; }
+[data-plugin="author-figurines"] .fg-modal { width: min(880px, 100%); max-height: 100%; overflow: auto; background: var(--bg); border-radius: 12px; box-shadow: var(--shadow-lg); }
+[data-plugin="author-figurines"] .fg-card { display: flex; gap: 24px; padding: 24px; }
+[data-plugin="author-figurines"] .fg-card-art { width: 300px; flex: none; }
+[data-plugin="author-figurines"] .fg-card-portrait { --rim: #a1a1aa; aspect-ratio: 944 / 1104; border-radius: 12px; overflow: hidden; border: 4px solid var(--rim); background: var(--bg-hover); display: flex; align-items: center; justify-content: center; box-sizing: border-box; }
+[data-plugin="author-figurines"] .fg-card-portrait.fg-frame-gold { box-shadow: 0 0 0 3px #f3d36b; }
+[data-plugin="author-figurines"] .fg-card-portrait.fg-frame-holo { border-color: transparent; background: linear-gradient(var(--bg-hover), var(--bg-hover)) padding-box, conic-gradient(#8a4fd8, #2b7bd6, #2fb5a0, #d4a017, #d65fa0, #8a4fd8) border-box; box-shadow: 0 0 16px rgba(138, 79, 216, 0.45); }
+[data-plugin="author-figurines"] .fg-card-portrait .fg-q { font-size: 72px; }
+[data-plugin="author-figurines"] .fg-credit { margin-top: 8px; font-size: 11px; color: var(--text-2); line-height: 1.35; }
+[data-plugin="author-figurines"] .fg-card-info { flex: 1; min-width: 0; }
+[data-plugin="author-figurines"] .fg-card-top { display: flex; justify-content: space-between; gap: 12px; }
+[data-plugin="author-figurines"] .fg-card-info h2 { margin: 6px 0 2px; font-size: 22px; }
+[data-plugin="author-figurines"] .fg-card-info h3 { margin: 18px 0 6px; font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-2); }
+[data-plugin="author-figurines"] .fg-badges { display: flex; gap: 6px; }
+[data-plugin="author-figurines"] .fg-badges .fg-rarity { margin-left: 0; }
+[data-plugin="author-figurines"] .fg-callout { display: flex; align-items: center; gap: 8px; margin-top: 14px; padding: 10px 12px; border-radius: var(--radius); background: var(--bg-hover); font-size: var(--fs-sm); }
+[data-plugin="author-figurines"] .fg-callout progress { width: 80px; vertical-align: middle; accent-color: var(--accent); }
+[data-plugin="author-figurines"] .fg-list { margin: 0; padding-left: 18px; font-size: var(--fs-sm); line-height: 1.6; color: var(--text-2); }
+[data-plugin="author-figurines"] .fg-list a { color: var(--text); }
+[data-plugin="author-figurines"] .fg-dim { color: var(--text-3); list-style: none; margin-left: -18px; }
+[data-plugin="author-figurines"] .fg-scholar { display: inline-flex; align-items: center; gap: 6px; margin-top: 14px; font-size: var(--fs-sm); color: var(--accent); }
+[data-plugin="author-figurines"] .fg-card .fg-actions { margin-top: 20px; }
+[data-plugin="author-figurines"] .fg-danger { color: var(--danger); }
+
+@media (max-width: 700px) {
+  [data-plugin="author-figurines"] .fg-page { padding: 14px 12px 28px; }
+  [data-plugin="author-figurines"] .fg-row { gap: 12px 10px; padding: 12px 10px 0; justify-content: space-around; }
+  [data-plugin="author-figurines"] .fg-tile { width: 96px; }
+  [data-plugin="author-figurines"] .fg-bust { width: 84px; height: 84px; }
+  [data-plugin="author-figurines"] .fg-plinth { width: 70px; }
+  [data-plugin="author-figurines"] .fg-card { flex-direction: column; padding: 14px; gap: 14px; }
+  [data-plugin="author-figurines"] .fg-card-art { width: min(220px, 100%); align-self: center; }
+  [data-plugin="author-figurines"] .fg-card .fg-x { display: none; }
+}

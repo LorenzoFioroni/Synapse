@@ -195,37 +195,53 @@ installed plugins under **Plugins**.
 
 These are contributed plugins, off until turned on; safe mode stops them:
 
-- **Author Figurines** (`plugins/author-figurines`, API 1.17, first part): every few days
-  (*Days between new authors*, default 7) the most influential authors of the library not picked
-  yet (*Authors each time*, default 2), each with up to four candidate portrait photos. Influence is
-  mostly personal: each library paper adds 1, plus 0.5 per library paper citing it and 1 per note
-  citing it, weighted by the author's place (first or last 1, middle 0.5, teams over 20 authors
-  0.1); authors need two papers in the library. The 30 best are looked up in OpenAlex by their
-  papers' DOIs (disambiguated author, ORCID, institution, citations; the final score is 75 %
-  personal, 25 % log citations) and ranked; rarity follows the rank (top 5 % legendary, then
-  15 % epic, 30 % rare). Photos: Wikimedia Commons through Wikidata, only for a person found from
+- **Author Figurines** (`plugins/author-figurines`, API 1.17): every few days
+  (*Days between new authors*, default 7) new authors of the library (*Authors each time*,
+  default 2), each with up to four candidate portrait photos. Influence is
+  mostly personal: each library paper adds 1, plus 0.5 per library paper citing it, 1 per note
+  citing it, 1 when its PDF has annotations and 1 when it has a paper note, weighted by the
+  author's place (first or last 1, middle 0.5, teams over 20 authors 0.1); authors need two papers
+  in the library. Only people the user likely knows count: the first or last author of a library
+  paper, or an author of a paper cited in a note, annotated or with a paper note, and of those the
+  100 best. An author's place in that pool, those picked before included, sets their rarity (top 5 % legendary, then 15 % epic, 30 % rare, the rest
+  common). The first author of a collection is the most influential; after that each new author's
+  rarity is drawn at random with those odds, and the author is the most influential not picked
+  yet of that rarity: the 30 best are looked up in OpenAlex by their papers' DOIs (disambiguated
+  author, ORCID, institution, citations; 75 % personal, 25 % log citations). Photos: Wikimedia Commons through Wikidata, only for a person found from
   their ORCID or a paper's DOI (never by name alone), only free licences, with credit kept; then
   Google Images through SerpApi with the user's key (kept in the plugin's data, never returned to
   the app), `"Given Family" Institution` with the face filter, results on the institution's site
   first, downloaded with `"web-images"`. *Your author names* and *Never make a figurine of* leave
-  people out. Settings shows the authors picked and their photos, and **Find Now**.
-  The user picks the right photo (**This is them**), or **None of these**, **Add a photo** or
-  **Skip this author**; the app crops it to 944×1104 and sends it as a JPEG, so the server needs no
+  people out. Settings sums up the collection and has **Find Now** and **Make Now**; below, only the
+  authors waiting for a photo, with their candidates.
+  The user picks the right photo (**This is them**), or **None of these**, **Add a photo**,
+  **Photo from a link** (an image address, fetched by the server), **Don't know them** (removed,
+  and another author is picked at once) or **Skip this author**; the app crops it to 944×1104 and sends it as a JPEG, so the server needs no
   image library. The night after (*Make figurines from/until*, default 03:00–06:00, this
   computer's time), FLUX.1 Kontext in LocalAI (*Image model*, default `flux-kontext`; the
   deployment's `localai` service, else *LocalAI address* on this computer) turns it into a stylized
-  3D portrait, one at a time ([Docker](docker.md#the-image-model-for-author-figurines)). **Make
+  3D portrait, one at a time ([Docker](docker.md#the-image-model-for-author-figurines)), and then
+  the figure again on a green screen, which the app keys out into the silhouette shown while it is
+  locked (a question mark when there is none, or the green is missing). **Make
   Again** uses another seed; **Wrong person: remove** deletes the images and never picks the author
   again. The app notifies when photos wait for review and when a figurine is made.
-  Figurines are earned: each author picked gets a **quest** on their own work, in turn *cite one of
-  their papers in a note*, *annotate one of their PDFs*, *add another paper of theirs* or *fetch the
-  references of up to 3 of their papers* (skipping one that does not fit), counting only what
-  happens after it starts; the figurine is unlocked when the quest is done and the portrait made.
+  Figurines are earned: each author picked gets a **quest** on their own work, in turn *cite their
+  papers in notes*, *annotate their PDFs*, *add more papers of theirs* or *fetch the references of
+  their papers* (skipping one that does not fit), as big as the rarity (1 for common, 2 rare,
+  3 epic, 5 legendary, at most what the author's papers allow), counting only what happens after
+  it starts; the figurine is unlocked when the quest is done and the portrait made.
   **Milestones** (more papers, notes citing many papers, notes on 5 days of a week and such weeks in
   a row, completed tasks, fetched references, annotated PDFs, figurines unlocked) give an extra
   author at once or a gold, then holographic frame for a figurine the user chooses. Notes count
   only when saved in the app, not Claude's edits. Needs `"tasks": ["read"]` for the task milestone
   (it waits when tasks cannot be read).
+  The **Figurines** page (sidebar, and a page of its own on phones; its badge counts authors
+  waiting for review) shows the collection on shelves by rarity: unlocked figurines as their
+  portrait on a plinth, locked ones as their silhouette with the quest's progress. A figurine's
+  card (a dialog; a screen on phones) has the photo's credit, the author's papers in the library
+  and the notes citing them, a Google Scholar search, the frame upgrade, **Make again**, **Use
+  another photo**, **Photo from a link**, **Don't know them** and **Wrong person: remove**; the page's second tab lists the milestones. The
+  review stays in Settings, where the page's banner leads.
 - **Citation Counts** (`plugins/citation-counts`): how often each paper is cited, from OpenAlex
   and Semantic Scholar, as a *Citations* column, a search filter (`citations:>100`, also in smart
   folders and for Claude) and a row in the item pane. New papers get their count soon after they

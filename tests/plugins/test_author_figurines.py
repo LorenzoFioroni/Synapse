@@ -248,6 +248,17 @@ def test_next_run_skips_picked_and_handles_a_refused_key(client, svc, web):
     assert sorted(a["name"] for a in st["authors"]) == ["Jane Doe", "Mary Major", "Richard Roe"]
 
 
+def test_an_author_the_user_does_not_know_is_replaced(client, svc, web):
+    start(client, svc, per_run=1)
+    library(client)
+    (doe,) = run(client)["authors"]
+    client.post(f"/api/plugins/{PID}/authors/doe%7Cj/unknown")
+    st = wait_for(client, lambda s: s["runs"] == 3 and not s["running"])
+    by_name = {a["name"]: a["status"] for a in st["authors"]}
+    # no key here, so the others have no photo: each is tried, as a run does
+    assert by_name.pop("Jane Doe") == "rejected" and set(by_name) == {"Mary Major", "Richard Roe"}
+
+
 def test_bad_keys_and_photo_ids_are_refused(client, svc, web):
     start(client, svc, web_search="none")
     assert client.put(f"/api/plugins/{PID}/serpapi-key", json={"key": "not a key!"}).status_code == 400
@@ -273,6 +284,23 @@ def test_candidates_weigh_position_library_and_note_citations():
     assert ranking.key_of_display("José Álvarez-Ruiz") == "alvarezruiz|j"
 
 
+def test_only_people_the_user_likely_knows_are_picked():
+    items = [  # Mid is only ever in the middle, on papers nobody worked with
+        {"id": "a", "authors": "Lead, Ann; Mid, Max; Last, Lou", "citation_key": "a1"},
+        {"id": "b", "authors": "Last, Lou; Mid, Max; Lead, Ann", "citation_key": "b1"},
+        {"id": "c", "authors": "Lead, Ann; Mid, Max; Read, Rita; Last, Lou", "citation_key": "c1"},
+        {"id": "d", "authors": "Last, Lou; Read, Rita; Mid, Max; Lead, Ann", "citation_key": "d1"},
+    ]
+    people = ranking.candidates(items, {}, {}, set())
+    assert {p["name"] for p in ranking.familiar(people)} == {"Ann Lead", "Lou Last"}
+    # a paper the user annotated or wrote a paper note on counts, and makes its authors known
+    people = ranking.candidates(items, {}, {}, set(), annotated={"c"}, paper_notes={"d"})
+    scores = {p["name"]: p["personal"] for p in people}
+    assert scores["Rita Read"] == 0.5 * 2 + 0.5 * 2
+    assert len(ranking.familiar(people)) == 4  # Mid too: he is on those papers
+    assert [p["name"] for p in ranking.familiar(people, size=1)] == ["Ann Lead"]
+
+
 # ----------------------------------------------------------------- review and portraits
 def test_pick_a_photo_and_make_the_figurine(client, svc, web):
     start(client, svc, per_run=1)
@@ -287,19 +315,24 @@ def test_pick_a_photo_and_make_the_figurine(client, svc, web):
     assert client.get(f"/api/plugins/{PID}/model-status").get_json()["ok"]
     client.post(f"/api/plugins/{PID}/make-now")
     st = wait_for(client, lambda s: s["authors"][0]["status"] == "made")
-    (sent,) = web.generated
+    st = wait_for(client, lambda s: s["authors"][0]["silhouette"])
+    sent, outline = web.generated
     assert sent["model"] == "flux-kontext" and sent["size"] == "944x1104" and sent["ref_images"] == [picked]
     assert sent["seed"] == 1 and "Pixar-like" in sent["prompt"] and "beard" not in sent["prompt"]
     assert client.get(f"/api/plugins/{PID}/figure/doe%7Cj").data == PNG
+    # the silhouette shown while it is locked, made from the figure
+    assert "green" in outline["prompt"] and outline["ref_images"] == [base64.b64encode(PNG).decode()]
+    assert client.get(f"/api/plugins/{PID}/silhouette/doe%7Cj").data == PNG
     # again with another seed, at the next night
     client.post(f"{url}/regenerate")
     assert client.get(f"/api/plugins/{PID}/status").get_json()["authors"][0]["status"] == "confirmed"
     client.post(f"/api/plugins/{PID}/make-now")
-    wait_for(client, lambda s: s["authors"][0]["status"] == "made")
-    assert web.generated[-1]["seed"] == 2
+    wait_for(client, lambda s: s["authors"][0]["silhouette"])
+    assert [g["seed"] for g in web.generated[2:]] == [2, 2]
     # the wrong person: removed, and never picked again
     client.post(f"{url}/skip")
     assert client.get(f"/api/plugins/{PID}/figure/doe%7Cj").status_code == 400
+    assert client.get(f"/api/plugins/{PID}/silhouette/doe%7Cj").status_code == 400
     assert client.get(f"/api/plugins/{PID}/status").get_json()["authors"][0]["status"] == "rejected"
 
 
@@ -312,8 +345,22 @@ def test_none_of_these_and_a_missing_model(client, svc, web):
     client.post(f"{url}/none")
     st = client.get(f"/api/plugins/{PID}/status").get_json()
     assert st["authors"][0]["status"] == "no_photo" and st["authors"][0]["photos"] == []
-    # a photo the user adds
+    # a photo the user adds: shown as theirs
     client.post(f"{url}/choose", json={"image": base64.b64encode(JPEG).decode()})
+    (mine,) = client.get(f"/api/plugins/{PID}/status").get_json()["authors"][0]["photos"]
+    assert mine["source"] == "upload" and mine["chosen"] == 1
+    assert client.get(f"/api/plugins/{PID}/photo/{mine['id']}").data == JPEG
+    assert "-upload-" in mine["file"]  # in the photo's address, so a new photo is never a cached old one
+    # a photo from a link: fetched, kept as the user's, and only images are taken
+    bad = client.post(f"{url}/photo-from-link", json={"url": "ftp://news.example.com/x.jpg"})
+    assert bad.status_code == 400
+    assert client.post(f"{url}/photo-from-link", json={"url": "https://broken.example.com/x"}).status_code == 400
+    got = client.post(f"{url}/photo-from-link", json={"url": "https://news.example.com/doe.jpg"}).get_json()
+    linked = next(
+        p for p in client.get(f"/api/plugins/{PID}/status").get_json()["authors"][0]["photos"] if p["id"] == got["id"]
+    )
+    assert linked["source"] == "link" and linked["file"] == got["file"]
+    assert client.get(f"/api/plugins/{PID}/photo/{got['id']}").data == JPEG
     client.post(f"/api/plugins/{PID}/make-now")
     st = wait_for(client, lambda s: "no model named flux-kontext" in s["model_status"])
     assert st["authors"][0]["status"] == "confirmed" and not web.generated
@@ -334,7 +381,9 @@ def test_a_quest_unlocks_the_figurine(client, svc, web):
     start(client, svc, per_run=1)
     library(client)
     (doe,) = run(client)["authors"]
-    assert doe["quest"] == {"text": "Cite one of their papers in a note", "goal": 1, "progress": 0}
+    # legendary: the biggest quest
+    assert doe["rarity"] == "legendary"
+    assert doe["quest"] == {"text": "Cite their papers 5 times in your notes", "goal": 5, "progress": 0}
     url = f"/api/plugins/{PID}/authors/doe%7Cj"
     client.post(f"{url}/choose", json={"image": base64.b64encode(JPEG).decode()})
     client.post(f"/api/plugins/{PID}/make-now")
@@ -342,13 +391,56 @@ def test_a_quest_unlocks_the_figurine(client, svc, web):
     assert not client.get(f"/api/plugins/{PID}/status").get_json()["authors"][0]["unlocked_at"]
     assert client.post(f"{url}/frame").status_code == 400  # locked, and no upgrade yet
     key = next(i for i in client.get("/api/items").get_json()["items"] if i["title"] == "Ising paper 2")["citation_key"]
-    note = client.post("/api/notes/note", json={"title": "Reading"}).get_json()
+    for title in ("Reading", "Notes 2", "Notes 3", "Notes 4"):
+        note = client.post("/api/notes/note", json={"title": title}).get_json()
+        client.put("/api/notes/note", json={"path": note["path"], "text": f"See [@{key}].", "hash": note["hash"]})
+    st = wait_for(client, lambda s: s["authors"][0]["quest"]["progress"] == 4)
+    assert not st["authors"][0]["unlocked_at"]
+    note = client.post("/api/notes/note", json={"title": "Notes 5"}).get_json()
     client.put("/api/notes/note", json={"path": note["path"], "text": f"See [@{key}].", "hash": note["hash"]})
     st = wait_for(client, lambda s: s["authors"][0]["unlocked_at"])
-    assert st["authors"][0]["quest"]["progress"] == 1
+    assert st["authors"][0]["quest"]["progress"] == 5
+    card = client.get(f"{url}/card").get_json()
+    assert "Ising paper 2" in [p["title"] for p in card["papers"]]
+    assert "Reading" in [n["title"] for n in card["notes"]] and card["note_count"] == 5
+    assert next(p for p in card["papers"] if p["title"] == "Ising paper 2")["notes"] == 5
     ms = {m["id"]: m for m in client.get(f"/api/plugins/{PID}/achievements").get_json()["milestones"]}
     assert ms["librarian_1"]["value"] == 4 and not ms["librarian_1"]["earned_at"]
     assert ms["steady_hand"]["value"] == 1  # the note was saved today
+
+
+def test_authors_picked_before_quests_get_one(client, svc, web):
+    import sqlite3
+
+    start(client, svc, per_run=1)
+    library(client)
+    run(client)
+    db = svc.config.data_dir / "plugin-data" / PID / "figurines.sqlite"
+    with sqlite3.connect(db) as c:  # as an earlier version left it
+        c.execute("UPDATE authors SET quest = NULL")
+    assert client.get(f"/api/plugins/{PID}/status").get_json()["authors"][0]["quest"] is None
+    note = client.post("/api/notes/note", json={"title": "Any"}).get_json()
+    client.put("/api/notes/note", json={"path": note["path"], "text": "Words.", "hash": note["hash"]})
+    st = wait_for(client, lambda s: s["authors"][0]["quest"])
+    assert st["authors"][0]["quest"]["progress"] == 0
+
+
+def test_an_extra_author_is_given_once_its_run_succeeds(client, svc, web):
+    import sqlite3
+
+    start(client, svc, per_run=1)
+    library(client)
+    runs = client.get(f"/api/plugins/{PID}/status").get_json()["runs"]
+    db = svc.config.data_dir / "plugin-data" / PID / "figurines.sqlite"
+    with sqlite3.connect(db) as c:  # earned, its author not given yet (an earlier run failed)
+        c.execute(
+            "INSERT INTO milestones (id, earned_at, reward) VALUES ('weaver', '2026-12-14T00:00:00+00:00', 'extra')"
+        )
+    note = client.post("/api/notes/note", json={"title": "Any"}).get_json()
+    client.put("/api/notes/note", json={"path": note["path"], "text": "Words.", "hash": note["hash"]})
+    wait_for(client, lambda s: s["runs"] > runs and not s["running"])
+    ms = {m["id"]: m for m in client.get(f"/api/plugins/{PID}/achievements").get_json()["milestones"]}
+    assert ms["weaver"]["used"]
 
 
 def snap(**kw):
@@ -395,3 +487,30 @@ def test_milestone_values():
     assert v["well_cited"] == 22 and v["weaver"] == 23 and v["librarian_1"] == 30
     assert v["steady_hand"] == 5 and v["marathon"] == 2
     assert v["first_shelf"] == 2 and v["full_house"] == 1
+
+
+def test_rarity_draws_and_quest_sizes():
+    import random
+
+    every = set(ranking.ODDS)
+    assert ranking.next_rarity({}, every) == "legendary"  # the first: the most influential
+    assert ranking.next_rarity({}, {"rare", "common"}) == "rare"
+    assert ranking.next_rarity({"legendary": 1}, set()) is None
+    rng = random.Random(7)
+    drawn = [ranking.next_rarity({"legendary": 1}, every, rng) for _ in range(4000)]
+    shares = {r: drawn.count(r) / len(drawn) for r in every}
+    assert all(abs(shares[r] - ranking.ODDS[r]) < 0.03 for r in every), shares
+    assert ranking.next_rarity({"legendary": 1}, {"epic"}, rng) == "epic"
+    # the rarer, the bigger the quest, as far as the author's papers allow
+    papers = [
+        {"id": "a", "authors": "Doe, Jane", "citation_key": "doe1", "attachments": [{"type": "pdf"}]},
+        {"id": "b", "authors": "Doe, Jane", "citation_key": "doe2"},
+    ]
+    s = snap(items=papers)
+    goals = {r: achievements.new_quest("doe|j", 0, s, r)["goal"] for r in ranking.ODDS}
+    assert goals == {"common": 1, "rare": 2, "epic": 3, "legendary": 5}  # cite: any number of times
+    read = achievements.new_quest("doe|j", 1, s, "legendary")
+    assert read["kind"] == "read" and read["goal"] == 1  # one PDF only
+    assert achievements.quest_text(read) == "Highlight or comment on one of their PDFs"
+    old = {"kind": "cite", "goal": 1, "baseline": []}
+    assert achievements.resize_quest("doe|j", old, "epic", s)["goal"] == 3

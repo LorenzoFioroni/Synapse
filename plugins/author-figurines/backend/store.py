@@ -71,4 +71,17 @@ SCHEMA = [
     );
     CREATE TABLE note_days (day TEXT PRIMARY KEY);   -- local dates on which the user saved a note
     """,
+    # the locked figurine's silhouette, made from the figure the same night (silhouettes/)
+    """
+    ALTER TABLE authors ADD COLUMN silhouette TEXT;
+    """,
+    # silhouettes are now made from a green screen: the earlier ones (line drawings) are made again
+    """
+    UPDATE authors SET silhouette = NULL;
+    """,
+    # an extra author is given when its run succeeds, no longer when it is earned: one whose run
+    # failed is looked for again
+    """
+    UPDATE milestones SET used = 0 WHERE reward = 'extra';
+    """,
 ]

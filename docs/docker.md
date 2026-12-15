@@ -128,7 +128,9 @@ service in `compose.override.yaml`.
 The [Author Figurines](plugins.md#optional-plugins-that-come-with-synapse) plugin makes its
 portraits with FLUX.1 Kontext [dev] in the same LocalAI (`docker/localai/flux-kontext.yaml`). It
 needs LocalAI's image backend and about 10 GB of model files; it runs in about two minutes per
-image on an 8 GB GPU (peak about 7.3 GB). Its weights are under Black Forest Labs' non-commercial
+image on an 8 GB GPU (peak about 7.3 GB); each figurine takes two images, the portrait and then
+the same figure on a green screen, for the silhouette shown while it is locked, both at night.
+Its weights are under Black Forest Labs' non-commercial
 licence.
 
 1. **Files.** Into `localai/models/`:

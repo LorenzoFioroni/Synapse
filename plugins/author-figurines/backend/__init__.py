@@ -3,11 +3,14 @@ each with candidate portrait photos for the user to pick from; the night after t
 figurine's portrait is made from it (portrait.py).
 
 A run, at most once every ``every_days``:
-1. rank the library's authors (ranking.py), leaving out the user's own names, the "never" list
-   and everyone already picked;
-2. for the 30 best, ask OpenAlex who they are (identity.py) and mix in their citations;
-3. down the final ranking, look for photos (photos.py) until ``per_run`` authors have some;
-   those without any are recorded as "no photo" (the user can add one) and the run moves on.
+1. rank the library's authors (ranking.py), leaving out the user's own names and the "never"
+   list; their place sets their rarity (top 5 % legendary, then 15 % epic, 30 % rare, the rest
+   common), counting the authors picked before;
+2. choose the rarity of the next author so that each comes in turn in those shares
+   (``ranking.next_rarity``), and ask OpenAlex who the 30 best not picked yet of that rarity are,
+   mixing in their citations;
+3. down that list, look for photos (photos.py) until one has some, and again until ``per_run``
+   authors do; those without any are recorded as "no photo" (the user can add one).
 
 An author's status: review (photos to pick from) → confirmed (picked; waits for the night) → made.
 no_photo: nothing found, or none was right (the user can add a photo); rejected: skipped or the
@@ -29,7 +32,7 @@ from backend.plugins import HttpError, Plugin, PluginError
 from . import achievements, identity, photos, portrait, ranking
 from .store import SCHEMA
 
-TOP = 30  # candidates asked of OpenAlex in one run
+TOP = 30  # candidates of one rarity asked of OpenAlex
 TRIES_PER_PICK = 3  # authors looked at for each one wanted, at most
 
 
@@ -44,16 +47,32 @@ def activate(plugin: Plugin) -> None:
     photo_dir = plugin.storage.dir / "photos"
     prepared_dir = plugin.storage.dir / "prepared"  # the picked photo, cropped to portrait.SIZE
     figure_dir = plugin.storage.dir / "figures"
+    silhouette_dir = plugin.storage.dir / "silhouettes"  # what the shelf shows while a figure is locked
 
     def serpapi_key() -> str | None:
         if plugin.settings.get("web_search") != "serpapi":
             return None
         return secrets.get("serpapi_key") or None
 
+    # A photo the user added before version 0.4 was kept only cropped (prepared/): list it as theirs.
+    for row in db.query(
+        "SELECT key FROM authors WHERE status IN ('confirmed', 'made')"
+        " AND key NOT IN (SELECT author FROM photos WHERE chosen = 1)"
+    ):
+        picked = prepared_dir / f"{photos.file_stem(row['key'])}.jpg"
+        if picked.is_file():
+            photo_dir.mkdir(parents=True, exist_ok=True)
+            name = f"{photos.file_stem(row['key'])}-upload.jpg"
+            (photo_dir / name).write_bytes(picked.read_bytes())
+            with db.session() as c:
+                c.execute(
+                    "INSERT INTO photos (author, source, file, chosen) VALUES (?, 'upload', ?, 1)", (row["key"], name)
+                )
+
     def leave_out() -> set[str]:
+        """The user's own names and the "never" list: not candidates at all."""
         names = list(plugin.settings.get("own_names") or []) + list(plugin.settings.get("never") or [])
         keys = {ranking.key_of_display(n) for n in names if isinstance(n, str)}
-        keys |= {r["key"] for r in db.query("SELECT key FROM authors")}
         return {k for k in keys if k}
 
     def snapshot() -> tuple[achievements.Snapshot, dict]:
@@ -90,35 +109,59 @@ def activate(plugin: Plugin) -> None:
         note_cites: dict[str, int] = {}
         for _, k in snap.cites:
             note_cites[k] = note_cites.get(k, 0) + 1
-        people = ranking.candidates(items, cited, note_cites, leave_out())
-        total = len(people) + len(db.query("SELECT key FROM authors"))
-        top = people[:TOP]
-        works = identity.works_by_doi(plugin.http, [p["doi"] for c in top for p in c["papers"][:5] if p["doi"]])
-        institutions: dict[str, str | None] = {}
-        for person in top:
-            person.update(identity.resolve(plugin.http, person, works, institutions))
-        ranked = ranking.final_scores(top)
+        # Everyone the user likely knows, the authors already picked included, sets the rarity
+        # bands: an author's rarity is their place in that pool, whatever was picked before.
+        annotated = set(snap.annotations)
+        by_key = {str(i.get("citation_key") or "").casefold(): i["id"] for i in items if i.get("citation_key")}
+        paper_notes = {by_key[k] for n in plugin.notes.list() if (k := str(n.get("paper") or "").casefold()) in by_key}
+        everyone = ranking.familiar(ranking.candidates(items, cited, note_cites, leave_out(), annotated, paper_notes))
+        total = len(everyone)
+        for i, person in enumerate(everyone):
+            person["rank"] = i + 1
+            person["rarity"] = ranking.rarity(i + 1, total)
+        rows = db.query("SELECT key, rarity, status FROM authors")
+        taken = {r["key"]: r["rarity"] for r in rows}
+        collected: dict[str, int] = {}
+        for r in rows:  # the odds count only what stayed in the collection
+            if r["status"] != "rejected":
+                collected[r["rarity"]] = collected.get(r["rarity"], 0) + 1
         want = extra or int(plugin.settings.get("per_run") or 2)
         key = serpapi_key()
         picked: list[str] = []
         notes: list[str] = []
-        for person in ranked[: want * TRIES_PER_PICK]:
-            if len(picked) >= want:
+        institutions: dict[str, str | None] = {}
+        tries = 0
+        while len(picked) < want and tries < want * TRIES_PER_PICK:
+            available = [p for p in everyone if p["key"] not in taken]
+            band = ranking.next_rarity(collected, {p["rarity"] for p in available})
+            if not band:
                 break
-            if person.get("ambiguous"):
-                notes.append(f"{person['name']}: their papers point at two different people")
-                continue
-            try:
-                found = photos.find(plugin.http, person, person, photo_dir, key)
-            except PluginError as e:  # the search key was refused: say so, keep the Wikimedia part
-                notes.append(str(e))
-                key = None
-                found = photos.find(plugin.http, person, person, photo_dir, None)
-            nth = len(db.query("SELECT key FROM authors"))
-            quest = achievements.new_quest(person["key"], nth, snap)
-            save_author(person, found, rank=person["rank"], total=total, quest=quest)
-            if found:
-                picked.append(person["key"])
+            # the most influential of that rarity, with their citations worldwide mixed in
+            pool = [p for p in available if p["rarity"] == band][:TOP]
+            works = identity.works_by_doi(plugin.http, [p["doi"] for c in pool for p in c["papers"][:5] if p["doi"]])
+            for person in pool:
+                person.update(identity.resolve(plugin.http, person, works, institutions))
+            for person in ranking.final_scores(pool)[:TRIES_PER_PICK]:
+                if tries >= want * TRIES_PER_PICK:
+                    break
+                tries += 1
+                taken[person["key"]] = band
+                if person.get("ambiguous"):
+                    notes.append(f"{person['name']}: their papers point at two different people")
+                    continue
+                try:
+                    found = photos.find(plugin.http, person, person, photo_dir, key)
+                except PluginError as e:  # the search key was refused: say so, keep the Wikimedia part
+                    notes.append(str(e))
+                    key = None
+                    found = photos.find(plugin.http, person, person, photo_dir, None)
+                nth = len(db.query("SELECT key FROM authors"))
+                quest = achievements.new_quest(person["key"], nth, snap, band)
+                save_author(person, found, quest=quest)
+                collected[band] = collected.get(band, 0) + 1
+                if found:
+                    picked.append(person["key"])
+                    break
         with db.session() as c:
             c.execute(
                 "INSERT INTO runs (started_at, finished_at, picked, note) VALUES (?, ?, ?, ?)",
@@ -129,7 +172,7 @@ def activate(plugin: Plugin) -> None:
         plugin.log.info("Run done: %d authors with photos, %d without", len(picked), len(notes))
         return {"picked": picked, "notes": notes}
 
-    def save_author(person: dict, found: list[dict], *, rank: int, total: int, quest: dict) -> None:
+    def save_author(person: dict, found: list[dict], *, quest: dict) -> None:
         now = _now()
         with db.session() as c:
             c.execute(
@@ -148,8 +191,8 @@ def activate(plugin: Plugin) -> None:
                     person.get("citations"),
                     person.get("h_index"),
                     person.get("score", 0),
-                    rank,
-                    ranking.rarity(rank, total),
+                    person["rank"],
+                    person["rarity"],
                     json.dumps([p["id"] for p in person["papers"]]),
                     "review" if found else "no_photo",
                     now,
@@ -184,8 +227,11 @@ def activate(plugin: Plugin) -> None:
         return datetime.now(timezone.utc) - datetime.fromisoformat(last) >= timedelta(days=days)
 
     @plugin.job("run", retries=2)
-    def run_job(extra: int = 0) -> None:
+    def run_job(extra: int = 0, milestone: str = "") -> None:
         run(extra)
+        if milestone:  # the milestone's extra author came: given
+            with db.session() as c:
+                c.execute("UPDATE milestones SET used = 1 WHERE id = ?", (milestone,))
 
     @plugin.schedule("check", every="1h")
     def check() -> None:
@@ -201,10 +247,16 @@ def activate(plugin: Plugin) -> None:
         now = _now()
         authors = db.query("SELECT * FROM authors WHERE status != 'rejected' AND unlocked_at IS NULL")
         with db.session() as c:
-            for a in authors:
+            for nth, a in enumerate(authors):
                 if not a["quest"]:
-                    continue
-                quest = json.loads(a["quest"])
+                    # picked before quests existed (an earlier version): give it one now
+                    quest = achievements.new_quest(a["key"], nth, snap, a["rarity"])
+                    c.execute("UPDATE authors SET quest = ? WHERE key = ?", (json.dumps(quest), a["key"]))
+                else:
+                    quest = json.loads(a["quest"])
+                    if not quest.get("sized"):  # given before quests grew with rarity
+                        quest = achievements.resize_quest(a["key"], quest, a["rarity"], snap)
+                        c.execute("UPDATE authors SET quest = ? WHERE key = ?", (json.dumps(quest), a["key"]))
                 progress = achievements.quest_progress(a["key"], quest, snap)
                 unlock = progress >= quest.get("goal", 1) and a["status"] == "made"
                 c.execute(
@@ -219,10 +271,16 @@ def activate(plugin: Plugin) -> None:
             with db.session() as c:
                 c.execute("INSERT INTO milestones (id, earned_at, reward) VALUES (?, ?, ?)", (m.id, now, m.reward))
             plugin.log.info("Milestone earned: %s", m.title)
-            if m.reward == "extra":
-                with db.session() as c:
-                    c.execute("UPDATE milestones SET used = 1 WHERE id = ?", (m.id,))
-                plugin.jobs.enqueue("run", 1, key=f"extra-{m.id}")
+        # Extra authors earned and not given yet: a run that failed (no network, say) is tried
+        # again, at most once a day, so a failing search does not spend the photo search's quota.
+        tried = dict(state.get("extra_tried") or {})
+        for row in db.query("SELECT id FROM milestones WHERE reward = 'extra' AND used = 0"):
+            last = tried.get(row["id"])
+            if last and datetime.fromisoformat(last) > datetime.now(timezone.utc) - timedelta(days=1):
+                continue
+            tried[row["id"]] = now
+            plugin.jobs.enqueue("run", 1, row["id"], key=f"extra-{row['id']}")
+        state.set("extra_tried", tried)
 
     @plugin.on("note.saved")
     def note_saved(event: dict) -> None:
@@ -245,7 +303,10 @@ def activate(plugin: Plugin) -> None:
         by_author: dict[str, list[dict]] = {}
         for p in db.query("SELECT * FROM photos ORDER BY id"):
             by_author.setdefault(p["author"], []).append(
-                {k: p[k] for k in ("id", "source", "match", "page_url", "license", "license_url", "artist", "chosen")}
+                {
+                    k: p[k]
+                    for k in ("id", "source", "match", "file", "page_url", "license", "license_url", "artist", "chosen")
+                }
             )
         for a in authors:
             a["papers"] = json.loads(a["papers"])
@@ -256,13 +317,15 @@ def activate(plugin: Plugin) -> None:
                 if quest
                 else None
             )
+        jobs = {j["name"] for j in plugin.jobs.pending()}
         last = state.get("last_run")
         days = int(plugin.settings.get("every_days") or 7)
         runs = db.query("SELECT id, note FROM runs ORDER BY id DESC LIMIT 1")
         return {
             "last_run": last,
             "next_run": (datetime.fromisoformat(last) + timedelta(days=days)).isoformat() if last else None,
-            "running": bool(plugin.jobs.pending()),
+            "running": "run" in jobs,
+            "making": "make" in jobs,
             "runs": runs[0]["id"] if runs else 0,
             "last_note": runs[0]["note"] if runs else "",
             "web_search": plugin.settings.get("web_search"),
@@ -314,20 +377,38 @@ def activate(plugin: Plugin) -> None:
                 c.execute("DELETE FROM photos WHERE author = ?", (key,))
         if made:
             (prepared_dir / f"{stem}.jpg").unlink(missing_ok=True)
-            for f in figure_dir.glob(f"{stem}.*"):
-                f.unlink()
+            for folder in (figure_dir, silhouette_dir):
+                for f in folder.glob(f"{stem}.*"):
+                    f.unlink()
 
     def night() -> bool:
         return portrait.in_window(
             int(plugin.settings.get("night_start") or 0), int(plugin.settings.get("night_end") or 0)
         )
 
+    def save_image(folder, key: str, image: bytes) -> str:
+        """Write ``image`` as the author's file in ``folder`` (replacing any older one); its name."""
+        stem = photos.file_stem(key)
+        folder.mkdir(parents=True, exist_ok=True)
+        for old in folder.glob(f"{stem}.*"):
+            old.unlink()
+        name = f"{stem}{photos.ext_of(image) or '.png'}"
+        (folder / name).write_bytes(image)
+        return name
+
+    def silhouettes_waiting() -> list[dict]:
+        return db.query(
+            "SELECT key, seed, figure FROM authors WHERE status = 'made' AND unlocked_at IS NULL"
+            " AND silhouette IS NULL AND figure IS NOT NULL ORDER BY made_at"
+        )
+
     @plugin.job("make", retries=0)
     def make_job(force: bool = False) -> None:
-        """Make the portraits waiting, oldest pick first, while the night lasts (or all, ``force``)."""
+        """Make the portraits waiting, oldest pick first, then the silhouettes of the locked ones,
+        while the night lasts (or all, ``force``)."""
         base, model = portrait.server(plugin), plugin.settings.get("image_model") or "flux-kontext"
         waiting = db.query("SELECT key, seed FROM authors WHERE status = 'confirmed' ORDER BY confirmed_at")
-        if not waiting:
+        if not waiting and not silhouettes_waiting():
             return
         ok, message = portrait.status(plugin.http, base, model)
         state.set("model_status", message)
@@ -336,7 +417,7 @@ def activate(plugin: Plugin) -> None:
             return
         for row in waiting:
             if not force and not night():
-                break
+                return
             stem = photos.file_stem(row["key"])
             try:
                 image = portrait.make(
@@ -346,18 +427,34 @@ def activate(plugin: Plugin) -> None:
                 set_status(row["key"], "confirmed", error=str(e))
                 plugin.log.warning("Portrait of %s failed: %s", row["key"], e)
                 continue
-            figure_dir.mkdir(parents=True, exist_ok=True)
-            name = f"{stem}{photos.ext_of(image) or '.png'}"
-            for old in figure_dir.glob(f"{stem}.*"):
-                old.unlink()
-            (figure_dir / name).write_bytes(image)
-            set_status(row["key"], "made", figure=name, made_at=_now(), error="", notified=1)
+            name = save_image(figure_dir, row["key"], image)
+            set_status(row["key"], "made", figure=name, made_at=_now(), error="", notified=1, silhouette=None)
             plugin.jobs.enqueue("evaluate", key="evaluate")
             plugin.log.info("Portrait of %s made", row["key"])
+        # A silhouette is only a nicer "locked": one that fails is tried again the next night and
+        # the shelf shows a question mark meanwhile.
+        for row in silhouettes_waiting():
+            if not force and not night():
+                return
+            try:
+                image = portrait.make(
+                    plugin.http,
+                    base,
+                    model,
+                    (figure_dir / row["figure"]).read_bytes(),
+                    row["seed"],
+                    portrait.SILHOUETTE_PROMPT,
+                )
+            except (HttpError, OSError) as e:
+                plugin.log.warning("Silhouette of %s failed: %s", row["key"], e)
+                continue
+            name = save_image(silhouette_dir, row["key"], image)
+            with db.session() as c:
+                c.execute("UPDATE authors SET silhouette = ? WHERE key = ?", (name, row["key"]))
 
     @plugin.schedule("night", every="10m")
     def at_night() -> None:
-        if night() and db.query("SELECT 1 FROM authors WHERE status = 'confirmed' LIMIT 1"):
+        if night() and (db.query("SELECT 1 FROM authors WHERE status = 'confirmed' LIMIT 1") or silhouettes_waiting()):
             plugin.jobs.enqueue("make", key="make")
 
     def body() -> dict:
@@ -380,11 +477,46 @@ def activate(plugin: Plugin) -> None:
             raise PluginError("The photo must be a JPEG of at most 8 MB.")
         photo_id = data.get("photo_id")
         with db.session() as c:
+            if photo_id is None:
+                # the user's own photo: kept as a candidate too, so Settings and the card show it
+                photo_dir.mkdir(parents=True, exist_ok=True)
+                name = f"{photos.file_stem(key)}-upload-{int(datetime.now().timestamp())}.jpg"
+                (photo_dir / name).write_bytes(image)
+                photo_id = c.execute(
+                    "INSERT INTO photos (author, source, file) VALUES (?, 'upload', ?)", (key, name)
+                ).lastrowid
             c.execute("UPDATE photos SET chosen = COALESCE(id = ?, 0) WHERE author = ?", (photo_id, key))
         prepared_dir.mkdir(parents=True, exist_ok=True)
         (prepared_dir / f"{photos.file_stem(key)}.jpg").write_bytes(image)
-        set_status(key, "confirmed", confirmed_at=_now(), error="", notified=1)
+        set_status(key, "confirmed", confirmed_at=_now(), error="", notified=1, silhouette=None)
         return {"status": "confirmed"}
+
+    @plugin.route("/authors/<key>/photo-from-link", methods=("POST",))
+    def photo_from_link(key: str):
+        """A photo the user found on the web, by its address: fetched like a search result
+        (public websites only, an image only) and kept as one of the author's photos, for the app
+        to crop and choose."""
+        a, url = author(key), str(body().get("url") or "").strip()
+        if a["status"] == "rejected":
+            raise PluginError(f"{a['name']} was skipped.")
+        if not url.lower().startswith(("http://", "https://")) or len(url) > 2000:
+            raise PluginError("Give the address of an image, starting with https://.")
+        try:
+            content = plugin.http.get_image(url).content
+        except HttpError as e:
+            raise PluginError(f"That image could not be fetched: {e}") from e
+        ext = photos.ext_of(content)
+        if not ext:
+            raise PluginError("That address does not point to a JPEG, PNG or WebP image.")
+        photo_dir.mkdir(parents=True, exist_ok=True)
+        name = f"{photos.file_stem(key)}-link-{int(datetime.now().timestamp())}{ext}"
+        (photo_dir / name).write_bytes(content)
+        with db.session() as c:
+            photo_id = c.execute(
+                "INSERT INTO photos (author, source, file, page_url, image_url) VALUES (?, 'link', ?, ?, ?)",
+                (key, name, url, url),
+            ).lastrowid
+        return {"id": photo_id, "file": name}
 
     @plugin.route("/authors/<key>/none", methods=("POST",))
     def none_right(key: str):
@@ -402,12 +534,19 @@ def activate(plugin: Plugin) -> None:
         set_status(key, "rejected", figure=None)
         return {"status": "rejected"}
 
+    @plugin.route("/authors/<key>/unknown", methods=("POST",))
+    def unknown(key: str):
+        """The user does not know them: removed like a skip, and another author comes now."""
+        skip(key)
+        plugin.jobs.enqueue("run", 1, key=f"replace-{key}")
+        return {"status": "rejected"}
+
     @plugin.route("/authors/<key>/regenerate", methods=("POST",))
     def regenerate(key: str):
         a = author(key)
         if not (prepared_dir / f"{photos.file_stem(key)}.jpg").is_file():
             raise PluginError(f"Pick a photo of {a['name']} first.")
-        set_status(key, "confirmed", seed=int(a["seed"] or 1) + 1, confirmed_at=_now(), error="")
+        set_status(key, "confirmed", seed=int(a["seed"] or 1) + 1, confirmed_at=_now(), error="", silhouette=None)
         return {"status": "confirmed"}
 
     @plugin.route("/make-now", methods=("POST",))
@@ -483,17 +622,57 @@ def activate(plugin: Plugin) -> None:
             c.execute("UPDATE authors SET frame = ? WHERE key = ?", (new, key))
         return {"frame": new}
 
-    @plugin.route("/figure/<key>")
-    def figure(key: str):
+    def send_image(folder, name: str | None, missing: str):
         from flask import send_file
 
-        name = author(key).get("figure")
-        path = figure_dir / name if name else None
-        if not path or not path.is_file() or path.parent != figure_dir:
-            raise PluginError("No figurine yet")
+        path = folder / name if name else None
+        if not path or not path.is_file() or path.parent != folder:
+            raise PluginError(missing)
         response = send_file(path, max_age=3600)
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
+
+    @plugin.route("/figure/<key>")
+    def figure(key: str):
+        return send_image(figure_dir, author(key).get("figure"), "No figurine yet")
+
+    @plugin.route("/silhouette/<key>")
+    def silhouette(key: str):
+        return send_image(silhouette_dir, author(key).get("silhouette"), "No silhouette yet")
+
+    @plugin.route("/authors/<key>/card")
+    def card(key: str):
+        """What the figurine's card shows besides /status: the author's papers in the library
+        (best first) and the notes citing them."""
+        a = author(key)
+        ids = json.loads(a["papers"])
+        items = {i["id"]: i for i in plugin.library.items(ids)}
+        keys = {(items[i].get("citation_key") or "").lower(): i for i in ids if i in items}
+        keys.pop("", None)
+        graph = plugin.library.citation_graph()
+        cited = {n["item_id"]: n.get("cited_by_library", 0) for n in graph.get("nodes", []) if n.get("item_id")}
+        in_notes: dict[str, set[str]] = {}
+        for link in plugin.notes.links():
+            target = str(link.get("target") or "").lower()
+            if link.get("kind") == "cite" and target in keys and link.get("source"):
+                in_notes.setdefault(keys[target], set()).add(str(link["source"]))
+        titles = {n["path"]: n.get("title") or n["path"] for n in plugin.notes.list()}
+        notes = sorted({path for paths in in_notes.values() for path in paths})
+        return {
+            "papers": [
+                {
+                    "id": i,
+                    "title": items[i].get("title") or "",
+                    "year": items[i].get("year"),
+                    "cited_by_library": cited.get(i, 0),
+                    "notes": len(in_notes.get(i, ())),
+                }
+                for i in ids
+                if i in items
+            ][:5],
+            "notes": [{"path": n, "title": titles.get(n, n)} for n in notes][:8],
+            "note_count": len(notes),
+        }
 
     @plugin.route("/photo/<int:photo_id>")
     def photo(photo_id: int):
@@ -506,3 +685,7 @@ def activate(plugin: Plugin) -> None:
         response = send_file(path, max_age=86400)
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
+
+    # Quests and milestones as they stand now, not only at the next hourly check (an author picked
+    # by an earlier version gets its quest at once).
+    plugin.jobs.enqueue("evaluate", key="evaluate", delay=5)
